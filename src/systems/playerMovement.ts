@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 import { KeyboardInput } from '../input/keyboard';
-import { HALF_WIDTH, HALF_LENGTH, PLAYER_RADIUS, PLAYER_SPEED } from '../world/constants';
+import {
+  HALF_LENGTH,
+  HALF_WIDTH,
+  PLAYER_ACCELERATION,
+  PLAYER_DECELERATION,
+  PLAYER_MAX_SPEED,
+  PLAYER_RADIUS,
+} from '../world/constants';
 
 /** The rectangle (in X and Z) that the human's center is allowed to be inside. */
 const BOUNDS = {
@@ -10,10 +17,15 @@ const BOUNDS = {
   maxZ: HALF_LENGTH - PLAYER_RADIUS,
 };
 
-/** Moves the player each frame based on WASD input. */
+/** Moves the player each frame based on WASD input, using a velocity with acceleration. */
 export class PlayerMovement {
   // Reused every frame to avoid creating garbage objects 60 times per second.
-  private readonly direction = new THREE.Vector3();
+  private readonly inputDirection = new THREE.Vector2();
+  private readonly targetVelocity = new THREE.Vector2();
+  private readonly velocityChange = new THREE.Vector2();
+
+  /** Current velocity in world units per second: x = along court width, y = along court length (Z). */
+  private readonly velocity = new THREE.Vector2();
 
   constructor(
     private readonly player: THREE.Object3D,
@@ -22,27 +34,68 @@ export class PlayerMovement {
 
   update(deltaSeconds: number): void {
     // 1. Read the keys into a direction. World-axis mapping: W = -Z, S = +Z, A = -X, D = +X.
-    this.direction.set(0, 0, 0);
-    if (this.input.isPressed('KeyW')) this.direction.z -= 1;
-    if (this.input.isPressed('KeyS')) this.direction.z += 1;
-    if (this.input.isPressed('KeyA')) this.direction.x -= 1;
-    if (this.input.isPressed('KeyD')) this.direction.x += 1;
+    //    (The Vector2's "y" holds the world Z value.)
+    this.inputDirection.set(0, 0);
+    if (this.input.isPressed('KeyW')) this.inputDirection.y -= 1;
+    if (this.input.isPressed('KeyS')) this.inputDirection.y += 1;
+    if (this.input.isPressed('KeyA')) this.inputDirection.x -= 1;
+    if (this.input.isPressed('KeyD')) this.inputDirection.x += 1;
 
-    // 2. Normalize. W+D gives (1, 0, -1), whose length is sqrt(2) = 1.41. Dividing by the
-    //    length makes it (0.71, 0, -0.71), length exactly 1. We skip it when no key is pressed,
-    //    because dividing a zero-length vector by zero would produce NaN.
-    if (this.direction.lengthSq() > 0) {
-      this.direction.normalize();
+    // 2. Normalize so diagonals are not faster, then scale to get the TARGET velocity:
+    //    the velocity we want to reach. No keys held means the target is zero (stop).
+    const hasInput = this.inputDirection.lengthSq() > 0;
+    if (hasInput) this.inputDirection.normalize();
+    this.targetVelocity.copy(this.inputDirection).multiplyScalar(PLAYER_MAX_SPEED);
+
+    // 3. Move the CURRENT velocity toward the target, by at most (rate * deltaSeconds).
+    //    Holding a key uses the acceleration rate; releasing uses the (stronger) deceleration rate.
+    const rate = hasInput ? PLAYER_ACCELERATION : PLAYER_DECELERATION;
+    this.moveVelocityToward(this.targetVelocity, rate * deltaSeconds);
+
+    // 4. Move the position: distance = velocity * time.
+    this.player.position.x += this.velocity.x * deltaSeconds;
+    this.player.position.z += this.velocity.y * deltaSeconds;
+
+    // 5. Clamp to the court. If a wall stopped us, also cancel the velocity pointing into it,
+    //    so no hidden speed is stored up and moving away feels immediate.
+    this.keepInsideBounds();
+  }
+
+  /**
+   * Moves `velocity` in a straight line toward `target`, never overshooting.
+   * Because it moves along a straight line between two points that are both within
+   * max speed of the origin, the velocity can never exceed the max speed.
+   */
+  private moveVelocityToward(target: THREE.Vector2, maxChange: number): void {
+    this.velocityChange.subVectors(target, this.velocity);
+    const distance = this.velocityChange.length();
+
+    if (distance <= maxChange) {
+      // Close enough to arrive this frame: snap exactly to the target (so we stop at exactly 0).
+      this.velocity.copy(target);
+    } else {
+      // Otherwise take a step of length maxChange in the direction of the target.
+      this.velocity.addScaledVector(this.velocityChange, maxChange / distance);
+    }
+  }
+
+  private keepInsideBounds(): void {
+    const position = this.player.position;
+
+    if (position.x < BOUNDS.minX) {
+      position.x = BOUNDS.minX;
+      this.velocity.x = Math.max(this.velocity.x, 0); // cannot keep moving toward -X
+    } else if (position.x > BOUNDS.maxX) {
+      position.x = BOUNDS.maxX;
+      this.velocity.x = Math.min(this.velocity.x, 0); // cannot keep moving toward +X
     }
 
-    // 3. Move: distance = speed * time. Multiplying by delta time keeps the speed the same
-    //    on 60 Hz and 144 Hz screens.
-    this.player.position.x += this.direction.x * PLAYER_SPEED * deltaSeconds;
-    this.player.position.z += this.direction.z * PLAYER_SPEED * deltaSeconds;
-
-    // 4. Clamp: force the position back inside the allowed rectangle. This one step
-    //    handles both the court boundaries and the net.
-    this.player.position.x = THREE.MathUtils.clamp(this.player.position.x, BOUNDS.minX, BOUNDS.maxX);
-    this.player.position.z = THREE.MathUtils.clamp(this.player.position.z, BOUNDS.minZ, BOUNDS.maxZ);
+    if (position.z < BOUNDS.minZ) {
+      position.z = BOUNDS.minZ;
+      this.velocity.y = Math.max(this.velocity.y, 0); // cannot keep moving toward the net
+    } else if (position.z > BOUNDS.maxZ) {
+      position.z = BOUNDS.maxZ;
+      this.velocity.y = Math.min(this.velocity.y, 0); // cannot keep moving toward the back line
+    }
   }
 }

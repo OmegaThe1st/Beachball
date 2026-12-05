@@ -18,7 +18,11 @@ export const NET_POST_OFFSET = 0.3;
 
 export const PLAYER_RADIUS = 0.4;
 export const PLAYER_HEIGHT = 1.8; // total height, including the rounded caps
-export const PLAYER_SPEED = 5;    // units per second
+
+// Movement tuning (velocity-based). All speeds are in units per second.
+export const PLAYER_MAX_SPEED = 5;        // top running speed
+export const PLAYER_ACCELERATION = 30;    // units/s^2 while a movement key is held (rest -> full speed in ~0.17 s)
+export const PLAYER_DECELERATION = 35;    // units/s^2 while no key is held (full speed -> stop in ~0.14 s)
 
 // Starting spots: the human is on the +Z half, the AI on the -Z half.
 export const HUMAN_START_Z = 4;

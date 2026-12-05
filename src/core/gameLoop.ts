@@ -7,7 +7,10 @@ export function startGameLoop(update: (deltaSeconds: number) => void, render: ()
   let previousTimeMs = performance.now();
 
   const frame = (currentTimeMs: number): void => {
-    const deltaSeconds = Math.min((currentTimeMs - previousTimeMs) / 1000, MAX_DELTA_SECONDS);
+    // Clamp to [0, MAX]. The very first frame's timestamp can be slightly EARLIER than the
+    // time we started the loop, which would give a negative delta; time never runs backward.
+    const rawDeltaSeconds = (currentTimeMs - previousTimeMs) / 1000;
+    const deltaSeconds = Math.min(Math.max(rawDeltaSeconds, 0), MAX_DELTA_SECONDS);
     previousTimeMs = currentTimeMs;
 
     update(deltaSeconds);

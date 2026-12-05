@@ -1,32 +1,39 @@
 import * as THREE from 'three';
 
-// How many world units are visible vertically. Large enough to fit the full court
-// (16 x 8) plus a margin, at the diagonal angle used below.
-const VIEW_HEIGHT = 20;
+// --- Orientation (what the camera looks at) ---------------------------------------------
+// A Three.js camera looks down its own -Z axis. Rotating around X by a NEGATIVE angle tips
+// the nose downward. Yaw (Y) and roll (Z) stay at 0, so the court's X axis runs straight
+// left-right on screen and its Z axis straight up-down (no diamond rotation).
+const CAMERA_PITCH_DEG = 35;
+
+// --- Framing (how much of the world fits on screen) -------------------------------------
+// Orthographic projection ignores distance for size, so DISTANCE only needs to be large
+// enough that the whole scene sits between the near and far clipping planes.
 const CAMERA_DISTANCE = 30;
-const CAMERA_AZIMUTH_DEG = 45;    // rotation around the vertical (Y) axis
-const CAMERA_ELEVATION_DEG = 40;  // how far the camera looks down (35-45 is the spec)
+const VIEW_HEIGHT = 12;  // world units visible vertically (court spans ~9.2 on screen)
+const MIN_VIEW_WIDTH = 11; // court is 8 wide (+ posts); keep it visible in narrow windows
 
 const deg = (degrees: number): number => (degrees * Math.PI) / 180;
 
 /**
- * Orthographic camera: no perspective, so objects keep the same size regardless of
- * distance. That is what gives the "isometric" look.
+ * Fixed orthographic 3/4 top-down camera: 35 degrees of downward pitch, no yaw, no roll.
  */
 export function createCamera(aspect: number): THREE.OrthographicCamera {
   const camera = new THREE.OrthographicCamera(0, 0, 0, 0, 0.1, 100);
   applyFrustum(camera, aspect);
 
-  // Spherical-to-Cartesian conversion: place the camera on a sphere around the court
-  // center using an elevation angle (up from the ground) and an azimuth angle (around).
-  const horizontal = CAMERA_DISTANCE * Math.cos(deg(CAMERA_ELEVATION_DEG));
-  const height = CAMERA_DISTANCE * Math.sin(deg(CAMERA_ELEVATION_DEG));
+  // Orientation: set exactly as specified (X = -35 degrees, Y = 0, Z = 0).
+  camera.rotation.set(-deg(CAMERA_PITCH_DEG), 0, 0);
+
+  // Position: the view direction after that rotation is (0, -sin(pitch), -cos(pitch)).
+  // Starting at the court center and walking BACKWARD along that direction by DISTANCE
+  // puts the camera behind and above the court, with the center of the screen aimed at
+  // the court center.
   camera.position.set(
-    horizontal * Math.sin(deg(CAMERA_AZIMUTH_DEG)),
-    height,
-    horizontal * Math.cos(deg(CAMERA_AZIMUTH_DEG)),
+    0,
+    CAMERA_DISTANCE * Math.sin(deg(CAMERA_PITCH_DEG)),
+    CAMERA_DISTANCE * Math.cos(deg(CAMERA_PITCH_DEG)),
   );
-  camera.lookAt(0, 0, 0);
   return camera;
 }
 
@@ -36,8 +43,7 @@ export function createCamera(aspect: number): THREE.OrthographicCamera {
  * we grow the height too so the whole court always fits.
  */
 export function applyFrustum(camera: THREE.OrthographicCamera, aspect: number): void {
-  const minWidth = 24; // horizontal space needed to keep the court visible
-  const viewHeight = Math.max(VIEW_HEIGHT, minWidth / aspect);
+  const viewHeight = Math.max(VIEW_HEIGHT, MIN_VIEW_WIDTH / aspect);
   const viewWidth = viewHeight * aspect;
 
   camera.left = -viewWidth / 2;
