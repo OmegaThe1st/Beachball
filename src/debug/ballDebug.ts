@@ -1,0 +1,110 @@
+// TEMPORARY debug controls for testing ball physics before players can hit the ball.
+// To remove them later: delete this file and the two lines in main.ts that mention ballDebug.
+// They use their own key listener, separate from the gameplay input (src/input/keyboard.ts).
+
+import { BallState, Point3, launchBall, resetBall } from '../physics/ballState';
+
+const LAUNCH_POINT: Point3 = { x: 0, y: 1.5, z: 6 }; // on the human's half, clear of the player
+const SLOW_MOTION_SCALE = 0.25;
+
+interface DebugPreset {
+  key: string; // KeyboardEvent.code
+  label: string;
+  from: Point3;
+  velocity: Point3; // meters per second
+  spin: Point3;     // radians per second
+}
+
+const PRESETS: DebugPreset[] = [
+  { key: 'Digit1', label: 'High lob straight up', from: LAUNCH_POINT, velocity: { x: 0, y: 12, z: 0 }, spin: { x: 8, y: 0, z: 3 } },
+  { key: 'Digit2', label: 'Lob over the net', from: LAUNCH_POINT, velocity: { x: 0, y: 9, z: -6.5 }, spin: { x: -10, y: 0, z: 2 } },
+  { key: 'Digit3', label: 'Fast low drive over the net', from: { x: 0, y: 3.2, z: 2.5 }, velocity: { x: 0, y: -1, z: -14 }, spin: { x: -18, y: 0, z: 0 } },
+  { key: 'Digit4', label: 'Net graze (clips the top)', from: LAUNCH_POINT, velocity: { x: 0, y: 5.15, z: -8 }, spin: { x: -6, y: 0, z: 2 } },
+  { key: 'Digit5', label: 'Fast shot into the net body', from: { x: 0, y: 1.2, z: 4 }, velocity: { x: 0, y: 1.5, z: -14 }, spin: { x: -15, y: 0, z: 0 } },
+  { key: 'Digit6', label: 'Out of bounds (past sideline)', from: LAUNCH_POINT, velocity: { x: 3.5, y: 7, z: -3 }, spin: { x: 4, y: 6, z: -4 } },
+];
+
+type Vec3Tuple = [number, number, number];
+
+/** What you can type in the browser console: ballDebug.launch({ velocity: [x, y, z], spin: [x, y, z] }) */
+interface ConsoleApi {
+  launch(options: { velocity: Vec3Tuple; spin?: Vec3Tuple; from?: Vec3Tuple }): void;
+  reset(from?: Vec3Tuple): void;
+}
+
+export interface BallDebug {
+  /** Applies the slow-motion toggle to a frame's delta time. */
+  scaleDelta(deltaSeconds: number): number;
+}
+
+export function installBallDebug(state: BallState): BallDebug {
+  let isSlowMotion = false;
+
+  const toPoint = (tuple: Vec3Tuple): Point3 => ({ x: tuple[0], y: tuple[1], z: tuple[2] });
+
+  const launchFrom = (from: Point3, velocity: Point3, spin: Point3): void => {
+    resetBall(state, from); // clears the landing and net records for a fresh test
+    launchBall(state, velocity, spin);
+  };
+
+  window.addEventListener('keydown', (event) => {
+    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return; // leave browser shortcuts alone
+
+    if (event.code === 'KeyR') {
+      resetBall(state, LAUNCH_POINT);
+    } else if (event.code === 'KeyT') {
+      isSlowMotion = !isSlowMotion;
+    } else {
+      const preset = PRESETS.find((candidate) => candidate.key === event.code);
+      if (preset) launchFrom(preset.from, preset.velocity, preset.spin);
+    }
+  });
+
+  const consoleApi: ConsoleApi = {
+    launch: ({ velocity, spin = [0, 0, 0], from }) =>
+      launchFrom(from ? toPoint(from) : LAUNCH_POINT, toPoint(velocity), toPoint(spin)),
+    reset: (from) => resetBall(state, from ? toPoint(from) : LAUNCH_POINT),
+  };
+  (window as unknown as { ballDebug: ConsoleApi }).ballDebug = consoleApi;
+
+  // On-screen help and live readout.
+  const overlay = document.createElement('pre');
+  overlay.style.cssText =
+    'position:fixed;top:8px;left:8px;margin:0;padding:8px 10px;background:rgba(0,0,0,0.6);color:#fff;' +
+    'font:12px/1.4 monospace;pointer-events:none;border-radius:4px;white-space:pre;';
+  document.body.appendChild(overlay);
+
+  const helpText = [
+    'BALL DEBUG (temporary)',
+    ...PRESETS.map((preset) => `${preset.key.replace('Digit', '')}  ${preset.label}`),
+    'R  Reset to launch point',
+    'T  Toggle slow motion',
+    'Console: ballDebug.launch({ velocity: [x,y,z], spin: [x,y,z] })',
+    '',
+  ].join('\n');
+
+  const fmt = (value: number): string => value.toFixed(2).padStart(6);
+
+  const refresh = (): void => {
+    const { position, velocity, landing } = state;
+    let landingText = 'none yet';
+    if (landing) {
+      const where = `(${landing.position.x.toFixed(2)}, ${landing.position.z.toFixed(2)})`;
+      landingText = `${landing.inBounds ? 'IN' : 'OUT OF BOUNDS'}, ${landing.half} half ${where}`;
+    }
+    overlay.textContent =
+      helpText +
+      `phase: ${state.phase}${isSlowMotion ? '   [SLOW MOTION]' : ''}\n` +
+      `pos:   ${fmt(position.x)} ${fmt(position.y)} ${fmt(position.z)}\n` +
+      `speed: ${velocity.length().toFixed(2)} m/s\n` +
+      `over court: ${state.isOverCourt ? 'yes' : 'no'}\n` +
+      `net touches: ${state.netContactCount}\n` +
+      `first sand contact: ${landingText}`;
+    requestAnimationFrame(refresh);
+  };
+  requestAnimationFrame(refresh);
+
+  return {
+    scaleDelta: (deltaSeconds) => (isSlowMotion ? deltaSeconds * SLOW_MOTION_SCALE : deltaSeconds),
+  };
+}
