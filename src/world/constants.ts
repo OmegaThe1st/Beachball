@@ -36,7 +36,7 @@ export const NET_HALF_WIDTH = HALF_WIDTH + NET_POST_OFFSET; // 4.3
 // ---------------------------------------------------------------------------
 export const BALL_RADIUS = 0.25; // stylized: a real ball is ~0.105, but that would be tiny on screen
 
-export const GRAVITY = 9.81; // m/s^2, pulling toward -Y
+export const GRAVITY = 14; // m/s^2, pulling toward -Y
 
 // Sand: absorbs almost all of the impact.
 export const SAND_RESTITUTION = 0.15;            // fraction of downward speed kept as upward bounce speed
