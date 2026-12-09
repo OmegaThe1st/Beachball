@@ -16,5 +16,16 @@ export function createPlayer(color: number, x: number, z: number): THREE.Mesh {
   // The capsule is centered on its middle, so lift it by half its height to touch the ground.
   player.position.set(x, PLAYER_HEIGHT / 2, z);
   player.castShadow = true;
+
+  // A capsule looks the same from every side, so add a small "visor" on the front.
+  // It shows which way the player faces. Local -Z is the front, and rotating the player
+  // about Y (player.rotation.y = yaw) turns the visor with it.
+  const visor = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 0.2, 0.3),
+    new THREE.MeshStandardMaterial({ color: 0xffffff }),
+  );
+  visor.position.set(0, 0.45, -(PLAYER_RADIUS + 0.02));
+  player.add(visor);
+
   return player;
 }

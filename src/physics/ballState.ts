@@ -40,6 +40,7 @@ export interface BallState {
   netContactCount: number;        // how many separate net touches since the last reset
   landing: BallLanding | null;    // null until the first sand contact
   isOverCourt: boolean;           // live: is the ball above the court area right now
+  isHeld: boolean;                // true while a player holds it (serve): physics leaves it alone
 }
 
 /**
@@ -61,6 +62,7 @@ export function createBallState(position: Point3, radius: number = BALL_RADIUS):
     netContactCount: 0,
     landing: null,
     isOverCourt: isFootprintOverCourt(position.x, position.z, radius),
+    isHeld: false,
   };
 }
 
@@ -74,6 +76,7 @@ export function resetBall(state: BallState, position: Point3): void {
   state.netContactCount = 0;
   state.landing = null;
   state.isOverCourt = isFootprintOverCourt(position.x, position.z, state.radius);
+  state.isHeld = false;
 }
 
 /**
@@ -89,4 +92,5 @@ export function launchBall(
   state.velocity.set(velocity.x, velocity.y, velocity.z);
   state.angularVelocity.set(angularVelocity.x, angularVelocity.y, angularVelocity.z);
   state.phase = 'inFlight';
+  state.isHeld = false; // a launch always releases a held ball
 }

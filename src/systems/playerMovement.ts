@@ -4,6 +4,7 @@ import {
   HALF_LENGTH,
   HALF_WIDTH,
   PLAYER_ACCELERATION,
+  PLAYER_AIR_DECELERATION,
   PLAYER_DECELERATION,
   PLAYER_MAX_SPEED,
   PLAYER_RADIUS,
@@ -16,6 +17,21 @@ const BOUNDS = {
   minZ: PLAYER_RADIUS,              // stay on the +Z side; the net is at Z = 0
   maxZ: HALF_LENGTH - PLAYER_RADIUS,
 };
+
+/**
+ * Switches that gameplay (the action system) can flip to change how WASD behaves:
+ * slower while charging an action, only some keys while serving, no steering in the air.
+ */
+export interface MovementControl {
+  speedScale: number;       // 1 = full speed, 0.6 = 60% top speed
+  allowLeftRight: boolean;  // A / D move the player
+  allowForwardBack: boolean; // W / S move the player
+  isAirborne: boolean;      // in the air: momentum fades slowly instead of braking
+}
+
+export function createMovementControl(): MovementControl {
+  return { speedScale: 1, allowLeftRight: true, allowForwardBack: true, isAirborne: false };
+}
 
 /** Moves the player each frame based on WASD input, using a velocity with acceleration. */
 export class PlayerMovement {
@@ -30,26 +46,33 @@ export class PlayerMovement {
   constructor(
     private readonly player: THREE.Object3D,
     private readonly input: KeyboardInput,
+    private readonly control: MovementControl = createMovementControl(),
   ) {}
 
   update(deltaSeconds: number): void {
     // 1. Read the keys into a direction. World-axis mapping: W = -Z, S = +Z, A = -X, D = +X.
     //    (The Vector2's "y" holds the world Z value.)
     this.inputDirection.set(0, 0);
-    if (this.input.isPressed('KeyW')) this.inputDirection.y -= 1;
-    if (this.input.isPressed('KeyS')) this.inputDirection.y += 1;
-    if (this.input.isPressed('KeyA')) this.inputDirection.x -= 1;
-    if (this.input.isPressed('KeyD')) this.inputDirection.x += 1;
+    if (this.control.allowForwardBack) {
+      if (this.input.isPressed('KeyW')) this.inputDirection.y -= 1;
+      if (this.input.isPressed('KeyS')) this.inputDirection.y += 1;
+    }
+    if (this.control.allowLeftRight) {
+      if (this.input.isPressed('KeyA')) this.inputDirection.x -= 1;
+      if (this.input.isPressed('KeyD')) this.inputDirection.x += 1;
+    }
 
     // 2. Normalize so diagonals are not faster, then scale to get the TARGET velocity:
     //    the velocity we want to reach. No keys held means the target is zero (stop).
     const hasInput = this.inputDirection.lengthSq() > 0;
     if (hasInput) this.inputDirection.normalize();
-    this.targetVelocity.copy(this.inputDirection).multiplyScalar(PLAYER_MAX_SPEED);
+    this.targetVelocity.copy(this.inputDirection).multiplyScalar(PLAYER_MAX_SPEED * this.control.speedScale);
 
     // 3. Move the CURRENT velocity toward the target, by at most (rate * deltaSeconds).
     //    Holding a key uses the acceleration rate; releasing uses the (stronger) deceleration rate.
-    const rate = hasInput ? PLAYER_ACCELERATION : PLAYER_DECELERATION;
+    //    In the air nothing brakes you hard, so you drift on your takeoff momentum.
+    const releaseRate = this.control.isAirborne ? PLAYER_AIR_DECELERATION : PLAYER_DECELERATION;
+    const rate = hasInput ? PLAYER_ACCELERATION : releaseRate;
     this.moveVelocityToward(this.targetVelocity, rate * deltaSeconds);
 
     // 4. Move the position: distance = velocity * time.

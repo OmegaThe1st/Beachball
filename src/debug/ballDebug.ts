@@ -24,6 +24,11 @@ const PRESETS: DebugPreset[] = [
   { key: 'Digit4', label: 'Net graze (clips the top)', from: LAUNCH_POINT, velocity: { x: 0, y: 6.7, z: -8 }, spin: { x: -6, y: 0, z: 2 } },
   { key: 'Digit5', label: 'Fast shot into the net body', from: { x: 0, y: 1.2, z: 4 }, velocity: { x: 0, y: 1.5, z: -14 }, spin: { x: -15, y: 0, z: 0 } },
   { key: 'Digit6', label: 'Out of bounds (past sideline)', from: LAUNCH_POINT, velocity: { x: 4.5, y: 8, z: -3 }, spin: { x: 4, y: 6, z: -4 } },
+  // 7-9 feed balls from the AI's side toward the human's start position, for practicing actions.
+  // (Velocities were computed with the same launch solver the actions use.)
+  { key: 'Digit7', label: 'Feed: soft arc to you (dig)', from: { x: 0, y: 2.2, z: -5 }, velocity: { x: 0, y: 8.3, z: 6.49 }, spin: { x: 3, y: 0, z: 0 } },
+  { key: 'Digit8', label: 'Feed: high ball to you (set, spike)', from: { x: 0, y: 2.5, z: -4 }, velocity: { x: 0, y: 9.32, z: 4.55 }, spin: { x: 2, y: 0, z: 0 } },
+  { key: 'Digit9', label: 'Feed: hard drive to you (dig)', from: { x: 0, y: 3, z: -7 }, velocity: { x: 0, y: 3.55, z: 12.37 }, spin: { x: 8, y: 0, z: 0 } },
 ];
 
 type Vec3Tuple = [number, number, number];

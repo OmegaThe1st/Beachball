@@ -23,6 +23,8 @@ export const PLAYER_HEIGHT = 1.8; // total height, including the rounded caps
 export const PLAYER_MAX_SPEED = 5;        // top running speed
 export const PLAYER_ACCELERATION = 30;    // units/s^2 while a movement key is held (rest -> full speed in ~0.17 s)
 export const PLAYER_DECELERATION = 35;    // units/s^2 while no key is held (full speed -> stop in ~0.14 s)
+export const PLAYER_AIR_DECELERATION = 3; // units/s^2 of slowdown while airborne (you keep most of your takeoff speed)
+export const PLAYER_JUMP_GRAVITY = 11;    // m/s^2 pulling the player down. Lower than the ball's, for a longer hang time
 
 // Starting spots: the human is on the +Z half, the AI on the -Z half.
 export const HUMAN_START_Z = 4;
