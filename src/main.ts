@@ -35,12 +35,13 @@ scene.add(human, aiOpponent);
 const ballState = createBallState({ x: 0, y: 1.5, z: 6 }, BALL_RADIUS);
 const ballMesh = createBallMesh(BALL_RADIUS);
 scene.add(ballMesh);
-const ballDebug = installBallDebug(ballState); // temporary test controls
+// Human player action state is created first so the debug receive presets can aim at the player.
+const humanState = createPlayerState(human, 'human');
+const ballDebug = installBallDebug(ballState, humanState); // temporary test controls
 
 const input = new KeyboardInput();
 
-// Human player: action state (facing, jump, current action) and the system that runs the actions.
-const humanState = createPlayerState(human, 'human');
+// Human player: the system that runs the actions (humanState holds facing, jump, current action).
 const actionSystem = new ActionSystem(humanState, ballState, input);
 const humanMovement = new PlayerMovement(human, input, humanState.movement);
 const meterView = new TimingMeterView();

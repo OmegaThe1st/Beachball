@@ -3,6 +3,10 @@
 // They use their own key listener, separate from the gameplay input (src/input/keyboard.ts).
 
 import { BallState, Point3, launchBall, resetBall } from '../physics/ballState';
+import { REACH } from '../gameplay/actionConfig';
+import { degToRad, velocityToLand } from '../gameplay/launchSolver';
+import { PlayerState } from '../gameplay/playerState';
+import { HUMAN_START_Z } from '../world/constants';
 
 // Preset speeds were tuned for GRAVITY = 14 (src/world/constants.ts). If you change gravity,
 // shots 2, 4 and 6 may need new numbers (4, the net graze, is the most sensitive).
@@ -31,6 +35,52 @@ const PRESETS: DebugPreset[] = [
   { key: 'Digit9', label: 'Feed: hard drive to you (dig)', from: { x: 0, y: 3, z: -7 }, velocity: { x: 0, y: 3.55, z: 12.37 }, spin: { x: 8, y: 0, z: 0 } },
 ];
 
+// ---------------------------------------------------------------------------
+// Receive-test shots (keys Z, X, C). They are launched from where an opponent would hit from
+// (the AI's half, about head height) and arc over the net, coming down at dig height so the dig
+// can be tested. All three use the same launch solver the actions use.
+// ---------------------------------------------------------------------------
+const RECEIVE_SOURCE: Point3 = { x: 0, y: 2.4, z: -5 };
+const RECEIVE_ANGLE_DEG = 55;
+const CORNER_X = 3.2; // deep corners of the human's half, a little inside the lines
+const CORNER_Z = 6.0;
+const RECEIVE_SPIN: Point3 = { x: 3, y: 0, z: 0 };
+
+interface ShotPreset {
+  key: string;
+  label: string;
+  build(): { from: Point3; velocity: Point3; spin: Point3 };
+}
+
+/** A shot that comes down at dig height over the ground point (x, z). */
+function shotTowards(x: number, z: number): { from: Point3; velocity: Point3; spin: Point3 } {
+  const velocity = velocityToLand(RECEIVE_SOURCE, x, z, degToRad(RECEIVE_ANGLE_DEG), { x: 0, z: 1 }, REACH.dig.height);
+  return { from: RECEIVE_SOURCE, velocity, spin: RECEIVE_SPIN };
+}
+
+/** Builds the three receive presets. `player` lets "perfect receive" follow wherever you are standing. */
+function buildReceivePresets(player: PlayerState | undefined): ShotPreset[] {
+  return [
+    // "Left" and "right" are from the player's point of view, facing the net: left is -X (screen left).
+    { key: 'KeyZ', label: 'Receive test: left corner', build: () => shotTowards(-CORNER_X, CORNER_Z) },
+    { key: 'KeyX', label: 'Receive test: right corner', build: () => shotTowards(CORNER_X, CORNER_Z) },
+    {
+      key: 'KeyC',
+      label: 'Receive test: perfect (aimed at you)',
+      build: () => {
+        // Aim at where YOUR dig contact point is right now. You face the ball while it flies, so that
+        // point is dig.forward meters from you, toward the ball's starting spot.
+        const px = player ? player.mesh.position.x : 0;
+        const pz = player ? player.mesh.position.z : HUMAN_START_Z;
+        const dx = RECEIVE_SOURCE.x - px;
+        const dz = RECEIVE_SOURCE.z - pz;
+        const length = Math.hypot(dx, dz) || 1;
+        return shotTowards(px + (dx / length) * REACH.dig.forward, pz + (dz / length) * REACH.dig.forward);
+      },
+    },
+  ];
+}
+
 type Vec3Tuple = [number, number, number];
 
 /** What you can type in the browser console: ballDebug.launch({ velocity: [x, y, z], spin: [x, y, z] }) */
@@ -44,7 +94,7 @@ export interface BallDebug {
   scaleDelta(deltaSeconds: number): number;
 }
 
-export function installBallDebug(state: BallState): BallDebug {
+export function installBallDebug(state: BallState, player?: PlayerState): BallDebug {
   let isSlowMotion = false;
 
   const toPoint = (tuple: Vec3Tuple): Point3 => ({ x: tuple[0], y: tuple[1], z: tuple[2] });
@@ -54,8 +104,17 @@ export function installBallDebug(state: BallState): BallDebug {
     launchBall(state, velocity, spin);
   };
 
+  const receivePresets = buildReceivePresets(player);
+
   window.addEventListener('keydown', (event) => {
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return; // leave browser shortcuts alone
+
+    const receive = receivePresets.find((candidate) => candidate.key === event.code);
+    if (receive) {
+      const shot = receive.build();
+      launchFrom(shot.from, shot.velocity, shot.spin);
+      return;
+    }
 
     if (event.code === 'KeyR') {
       resetBall(state, LAUNCH_POINT);
@@ -84,6 +143,7 @@ export function installBallDebug(state: BallState): BallDebug {
   const helpText = [
     'BALL DEBUG (temporary)',
     ...PRESETS.map((preset) => `${preset.key.replace('Digit', '')}  ${preset.label}`),
+    ...receivePresets.map((preset) => `${preset.key.replace('Key', '')}  ${preset.label}`),
     'R  Reset to launch point',
     'T  Toggle slow motion',
     'Console: ballDebug.launch({ velocity: [x,y,z], spin: [x,y,z] })',

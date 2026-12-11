@@ -8,11 +8,11 @@ import { Rating, rateMeter, ratingLabel } from '../timing';
 import { ActionContext, isHeldOrTapped } from './actionContext';
 
 /**
- * Spike (J), in four steps:
- *  1. Hold J: the jump meter fills. (You can still walk, slower.)
- *  2. Release J: you jump. Timing sets the jump height.
- *  3. In the air, press J: the swing meter starts. A/D now aim the spike (no steering).
- *  4. Press J again: you swing. Swing timing sets the power, and the ball must be in reach.
+ * Spike (J), in three steps:
+ *  1. Hold J: the JUMP meter fills. (You can still walk, slower.) No spike meter yet.
+ *  2. Release J: you jump, and the SPIKE meter starts at the same moment.
+ *     Jump timing sets the jump height. A/D now aim the spike (no steering).
+ *  3. Press J: you swing. Swing timing sets the power, and the ball must be in reach.
  */
 export const spikeAction = {
   tryStart(ctx: ActionContext): boolean {
@@ -22,14 +22,10 @@ export const spikeAction = {
   },
 
   update(ctx: ActionContext): void {
-    // One step per frame, so the press that starts the swing meter cannot also fire the swing.
+    // One step per frame, so the frame that starts the swing meter (jump release) cannot also fire the swing.
     switch (ctx.player.action.kind) {
       case 'spikePrep':
         updatePrep(ctx);
-        break;
-      case 'spikeAirborne':
-        adjustAim(ctx);
-        if (ctx.input.justPressed(INPUT_KEYS.spike)) ctx.player.action = { kind: 'spikeSwing', elapsed: 0 };
         break;
       case 'spikeSwing':
         updateSwing(ctx);
@@ -62,7 +58,7 @@ function updatePrep(ctx: ActionContext): void {
   player.jumpVelocity = Math.sqrt(2 * PLAYER_JUMP_GRAVITY * height);
   player.isAirborne = true;
   player.spikeAim = 0;
-  player.action = { kind: 'spikeAirborne' };
+  player.action = { kind: 'spikeSwing', elapsed: 0 }; // the spike meter starts the moment you leave the ground
   showFeedback(player, `JUMP: ${ratingLabel(result)}`, result.rating === 'perfect' || result.rating === 'good' ? 'good' : 'info');
 }
 

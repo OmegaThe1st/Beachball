@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { INPUT_KEYS, SERVE } from '../actionConfig';
 import { applyContact } from '../contact';
-import { degToRad, spinAlong, velocityToLand } from '../launchSolver';
-import { forwardOf, showFeedback, startRecovery } from '../playerState';
+import { degToRad, spinAlong, velocityOverNet, velocityToLand } from '../launchSolver';
+import { forwardOf, showFeedback, sideSign, startRecovery } from '../playerState';
+import { NET_HEIGHT } from '../../world/constants';
 import { resetBall } from '../../physics/ballState';
 import { rateMeter, ratingLabel } from '../timing';
 import { ActionContext } from './actionContext';
@@ -12,8 +13,8 @@ import { ActionContext } from './actionContext';
  *  - Serve-ready: the ball is held in front of the player. A/D rotate in steps, W/S still walk.
  *  - Press I: the timing meter runs and the player locks in place.
  *  - Press I again: serve. Timing sets POWER only. Direction is exactly where you face.
- * The ideal timing lands the ball about SERVE.idealRange ahead. Early falls short (maybe into the
- * net), late flies long.
+ * The ideal timing lands the ball SERVE.targetDepthFromNet past the net, on an arc that clears the
+ * net with margin, wherever the server stands. Early falls short (maybe into the net), late flies long.
  */
 
 /** Starts a serve: puts the ball in the player's hands. Rally logic will call this later. */
@@ -101,6 +102,32 @@ function updateTiming(ctx: ActionContext): void {
   }
 }
 
+/**
+ * The serve that lands SERVE.targetDepthFromNet past the net along the facing line and clears
+ * the net by SERVE.netClearance. If you face too sideways for that to make sense, it falls back
+ * to a fixed-angle serve.
+ */
+function idealServeVelocity(ctx: ActionContext, facing: { x: number; z: number }): { x: number; y: number; z: number } {
+  const { player, ball } = ctx;
+  const sign = sideSign(player.half);
+
+  // Distance along the facing line from the ball to the landing spot: it must reach Z = -sign * depth.
+  const facesNet = facing.z * sign < -0.3;
+  if (facesNet) {
+    const landDistance = (-sign * SERVE.targetDepthFromNet - ball.position.z) / facing.z;
+    const overNet = velocityOverNet(ball.position, facing.x, facing.z, landDistance, NET_HEIGHT, SERVE.netClearance);
+    if (overNet) return overNet;
+  }
+
+  return velocityToLand(
+    ball.position,
+    ball.position.x + facing.x * SERVE.fallbackRange,
+    ball.position.z + facing.z * SERVE.fallbackRange,
+    degToRad(SERVE.fallbackAngleDeg),
+    facing,
+  );
+}
+
 /** Power multiplier: 1.0 anywhere in the perfect band, down to `min` at 0 and up to `max` at 1. */
 function speedMultiplier(value: number): number {
   const [perfectStart, perfectEnd] = SERVE.zones.perfect;
@@ -114,15 +141,9 @@ function strike(ctx: ActionContext, value: number): void {
   const { player, ball } = ctx;
   const facing = forwardOf(player.yaw);
 
-  // Velocity of the IDEAL serve (lands idealRange ahead), then scaled by the timing multiplier.
-  // Scaling the whole velocity keeps the launch angle, and changes only the power.
-  const ideal = velocityToLand(
-    ball.position,
-    ball.position.x + facing.x * SERVE.idealRange,
-    ball.position.z + facing.z * SERVE.idealRange,
-    degToRad(SERVE.angleDeg),
-    facing,
-  );
+  // Velocity of the IDEAL serve, then scaled by the timing multiplier. Scaling the whole velocity
+  // keeps the launch angle and changes only the power.
+  const ideal = idealServeVelocity(ctx, facing);
   const multiplier = speedMultiplier(value);
   const velocity = { x: ideal.x * multiplier, y: ideal.y * multiplier, z: ideal.z * multiplier };
   const spin = spinAlong(facing.x, facing.z, SERVE.spinRadPerSecond);

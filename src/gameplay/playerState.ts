@@ -12,7 +12,6 @@ export type ActionState =
   | { kind: 'setCharge'; elapsed: number }
   | { kind: 'setContact'; remaining: number; power: number }
   | { kind: 'spikePrep'; elapsed: number }
-  | { kind: 'spikeAirborne' }
   | { kind: 'spikeSwing'; elapsed: number }
   | { kind: 'spikeContact'; remaining: number; rating: Rating; score: number }
   | { kind: 'digContact'; remaining: number }

@@ -62,12 +62,15 @@ export const SET = {
 export const DIG = {
   windowSeconds: 0.2,
   recoverySeconds: { contact: 0.2, whiff: 0.35 },
-  angleDeg: 72,
-  targetDepthFromNet: 2.5, // the dig aims at a spot this far from the net, on your own half
+  // A dig is a high, controlled pass: it peaks at this height, so the next player gets about the same
+  // hang time (~1.3-1.5 s) whether the dig was short or long. A scraped dig peaks lower.
+  apexHeight: { perfect: 4.2, zeroQuality: 3.4 },
+  targetDepthFromNet: 1.8, // the dig aims at a spot this far from the net, on your own half (a setting spot)
   aimShift: 1.0,           // holding A or D at contact shifts the target this far sideways
+  minDepthFromNet: 0.8, // a dig never lands closer to the net than this, so it cannot be sent over
   minRange: 1.5,
   maxRange: 9.0,
-  rangeAtZeroQuality: 0.75, // a scraped dig only travels this fraction of the intended distance
+  rangeAtZeroQuality: 0.9, // a scraped dig only travels this fraction of the intended distance
   deflectionPerMeter: 1.5,
   backspinRadPerSecond: 3,
 } as const;
@@ -84,8 +87,10 @@ export const JUMP = {
   movementScale: 0.6, // while holding J on the ground
 } as const;
 
+// The swing meter starts the moment the jump starts. 0.7 s puts its perfect band (0.55-0.70 of the
+// meter = 0.39-0.49 s after takeoff) around the top of a full jump (about 0.43 s after takeoff).
 export const SWING = {
-  seconds: 0.45,
+  seconds: 0.7,
   zones: { perfect: [0.55, 0.7], good: [0.45, 0.8], weak: [0.3, 0.92] } as MeterZones,
   contactWindowSeconds: 0.1,
 } as const;
@@ -120,8 +125,14 @@ export const SERVE = {
   timingSeconds: 1.0,
   zones: { perfect: [0.55, 0.7], good: [0.4, 0.85], weak: [0, 1] } as MeterZones,
   speedMultiplier: { min: 0.6, max: 1.4 }, // 1.0 anywhere in the perfect band
-  angleDeg: 33,
-  idealRange: 10, // the ideal serve lands this far ahead, along the facing direction
+  // The ideal serve lands this far past the net along your facing line, on an arc solved to clear
+  // the net by `netClearance` meters. So it works the same from anywhere on your half, including the
+  // back edge. Timing then scales the power (see speedMultiplier above).
+  targetDepthFromNet: 6,
+  netClearance: 0.6,
+  // Used only when you face too sideways for the net-clearing arc to make sense:
+  fallbackAngleDeg: 33,
+  fallbackRange: 12,
   spinRadPerSecond: 2, // float serve: almost no spin
   recoverySeconds: 0.5,
 } as const;

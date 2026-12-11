@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { DIG, INPUT_KEYS, REACH } from '../actionConfig';
 import { ContactCheck, applyContact, evaluateContact } from '../contact';
-import { degToRad, spinAlong, velocityToLand } from '../launchSolver';
+import { spinAlong, velocityWithApex } from '../launchSolver';
 import { forwardOf, showFeedback, sideSign, startRecovery } from '../playerState';
 import { ActionContext, isHeldOrTapped, showContactFeedback } from './actionContext';
 
@@ -63,9 +63,16 @@ function launchDig(ctx: ActionContext, check: ContactCheck): void {
   );
   const deflection = DIG.deflectionPerMeter * (1 - quality);
   const targetX = ball.position.x + dirX * range + check.offsetX * deflection;
-  const targetZ = ball.position.z + dirZ * range + check.offsetZ * deflection;
+  let targetZ = ball.position.z + dirZ * range + check.offsetZ * deflection;
 
-  const velocity = velocityToLand(ball.position, targetX, targetZ, degToRad(DIG.angleDeg), { x: dirX, z: dirZ });
+  // A dig keeps the rally alive on your own side: it never lands closer to the net than
+  // minDepthFromNet, so a dig taken near the net cannot be sent over it.
+  const nearestAllowedZ = sign * DIG.minDepthFromNet;
+  if ((targetZ - nearestAllowedZ) * sign < 0) targetZ = nearestAllowedZ;
+
+  // Better contact means a higher, more controlled pass.
+  const apexHeight = THREE.MathUtils.lerp(DIG.apexHeight.zeroQuality, DIG.apexHeight.perfect, quality);
+  const velocity = velocityWithApex(ball.position, targetX, targetZ, apexHeight, { x: dirX, z: dirZ });
   const spin = spinAlong(dirX, dirZ, -DIG.backspinRadPerSecond);
   applyContact(player, ball, 'dig', quality, check.distance, velocity, spin);
   showContactFeedback(ctx, quality);

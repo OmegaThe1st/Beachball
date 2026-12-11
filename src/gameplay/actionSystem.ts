@@ -102,7 +102,6 @@ export class ActionSystem {
         setAction.update(this.ctx);
         break;
       case 'spikePrep':
-      case 'spikeAirborne':
       case 'spikeSwing':
       case 'spikeContact':
         spikeAction.update(this.ctx);

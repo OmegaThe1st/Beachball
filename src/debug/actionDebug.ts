@@ -47,8 +47,8 @@ export function installActionDebug(scene: THREE.Scene, actions: ActionSystem): v
   const helpText = [
     'ACTION DEBUG (temporary)',
     'K  hold, release: set',
-    'J  hold, release: jump',
-    '   then J: start swing, J: spike (A/D aim)',
+    'J  hold, release: jump (spike meter starts)',
+    '   then J again: spike (A/D aim)',
     'Space  dig (hold A/D at contact to nudge)',
     'B  start serve: A/D rotate, I start, I serve',
     'G  show reach spheres',
