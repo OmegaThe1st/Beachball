@@ -12,6 +12,9 @@ const KEY_BINDINGS: Record<PlayerRole, Record<string, ActionCommand>> = {
   spiker: { Space: 'receive', KeyJ: 'spike' },
 };
 
+/** With the ball in hand, the role does not matter. */
+const SERVE_BINDINGS: Record<string, ActionCommand> = { KeyJ: 'serve' };
+
 /** Turns the keyboard into commands for one player. A CPU controller would write to the same commands. */
 export class HumanController {
   constructor(
@@ -31,7 +34,8 @@ export class HumanController {
 
     if (input.hasLostFocus()) commands.clearQueue();
 
-    for (const [code, command] of Object.entries(KEY_BINDINGS[dutyOf(player, this.ball)])) {
+    const bindings = player.action.kind === 'serve' ? SERVE_BINDINGS : KEY_BINDINGS[dutyOf(player, this.ball)];
+    for (const [code, command] of Object.entries(bindings)) {
       if (input.justPressed(code)) commands.press(command);
     }
   }

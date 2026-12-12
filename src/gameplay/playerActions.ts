@@ -1,7 +1,8 @@
 import { BallState } from '../physics/ballState';
-import { RECEIVE, SET } from './actionConfig';
+import { RECEIVE, SERVE, SET } from './actionConfig';
 import { ContactEvent, PlayerState } from './playerState';
 import { tryStartReceive, updateReceive } from './receive';
+import { updateServe } from './serve';
 import { tryStartSet, updateSet, updateSetChoice } from './set';
 import { tryStartSpike, updateSpike } from './spike';
 
@@ -22,6 +23,7 @@ export function updatePlayerActions(player: PlayerState, ball: BallState, deltaS
   }
 
   const contact =
+    updateServe(player, ball, deltaSeconds) ??
     updateSpike(player, ball, deltaSeconds) ??
     updateReceive(player, ball, deltaSeconds) ??
     updateSet(player, ball, deltaSeconds);
@@ -34,5 +36,6 @@ function movementScaleOf({ action }: PlayerState): number {
   if (action.kind === 'free') return 1;
   if (action.kind === 'set') return SET.movementScale[action.phase];
   if (action.kind === 'spike') return 0; // it moves the player itself
+  if (action.kind === 'serve') return action.phase === 'hold' ? SERVE.movementScale : 0;
   return RECEIVE.movementScale;
 }

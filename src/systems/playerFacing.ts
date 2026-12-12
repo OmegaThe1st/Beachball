@@ -10,7 +10,7 @@ import {
 
 /**
  * Turns a player smoothly toward a live ball, or toward the net once the ball is dead
- * or while spiking.
+ * or while spiking or serving.
  * Running sideways also opens the body part of the way into the run. Running straight at or away
  * from the ball does not, so players backpedal with their eyes on the ball.
  */
@@ -28,7 +28,7 @@ export function updatePlayerFacing(player: PlayerState, ball: BallState, deltaSe
 }
 
 function yawToLookAt(player: PlayerState, ball: BallState): number {
-  if (player.action.kind === 'spike' || ball.landing !== null) return yawToNet(player.half);
+  if (player.action.kind === 'spike' || player.action.kind === 'serve' || ball.landing !== null) return yawToNet(player.half);
   const dx = ball.position.x - player.position.x;
   const dz = ball.position.z - player.position.z;
   // With the ball right overhead its direction flips around wildly, so square up to the net instead.

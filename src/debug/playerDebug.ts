@@ -2,12 +2,14 @@
 // To remove it later: delete this file and its two lines in main.ts.
 
 import { GameClock } from '../core/gameClock';
+import { startServe } from '../gameplay/serve';
 import { PlayerState, dutyOf, setRole } from '../gameplay/playerState';
 import { BallState } from '../physics/ballState';
 
 export function installPlayerDebug(player: PlayerState, clock: GameClock, ball: BallState): void {
   window.addEventListener('keydown', (event) => {
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.code === 'KeyF') startServe(player, ball);
     if (event.code !== 'KeyP') return;
     const previous = player.role;
     setRole(player, previous === 'setter' ? 'spiker' : 'setter');
@@ -43,11 +45,12 @@ export function installPlayerDebug(player: PlayerState, clock: GameClock, ball: 
     overlay.textContent =
       'PLAYER DEBUG (temporary)\n' +
       'WASD  Move\n' +
+      'F     Serve (J toss, J hit)\n' +
       'P     Switch role\n' +
       'C     Switch camera (new / old)\n' +
       'H     Hide / show these panels\n' +
       `\nrole:   ${player.role}${duty === player.role ? '' : ` (now: ${duty})`}\n` +
-      `keys:   ${KEYS[duty]}\n` +
+      `keys:   ${player.action.kind === 'serve' ? 'A/D aim, J toss, J hit' : KEYS[duty]}\n` +
       `speed:  ${player.velocity.length().toFixed(2)} m/s\n` +
       `facing: ${Math.round((player.yaw * 180) / Math.PI) || 0} deg\n` +
       `action: ${player.action.kind}\n` +

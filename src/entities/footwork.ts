@@ -14,10 +14,8 @@ const PUSH_OFF_TOE_DOWN = 0.6;                   // radians
 
 // Standing.
 const STAND_HALF_WIDTH = 0.21;
-const STAND_STAGGER = 0.08;       // one foot this far ahead of center, the other this far behind
 const CROUCH_EXTRA_WIDTH = 0.16;  // each foot goes this much wider in a full crouch
 const STAND_TOE_OUT = 0.2;        // radians
-const STEP_SECONDS = 0.16;
 const STEP_LIFT = 0.07;
 const STEP_WHEN_OFF_BY = 0.13;    // meters from where the foot should be before it steps there
 const STEP_WHEN_TWISTED_BY = 0.5; // radians
@@ -25,6 +23,7 @@ const STEP_WHEN_TWISTED_BY = 0.5; // radians
 // Switching between the two. The gap keeps them from flickering back and forth.
 const START_RUNNING_SPEED = 0.7;
 const STOP_RUNNING_SPEED = 0.5;
+const MOVED_AWAY = 2; // meters from body to foot: the player was put somewhere else, so start over there
 const CATCH_UP_RATE = 16; // per second: how fast a foot slides out of its old place into the run
 
 // A spike approach is three steps, in seconds from takeoff: an unhurried first step with the lead foot,
@@ -91,8 +90,17 @@ export interface FootworkInput {
   hipYaw: number;   // where the hips point, turned partly into the run
   leadFoot: number; // LEFT or RIGHT: the one in front when standing
   crouch: number;   // 0 = normal stance, 1 = as wide and low as it gets
+  stance: Stance;
   spike: SpikeFootwork | null;
 }
+
+/** How the feet stand: how far one is ahead of center and the other behind, and how long a step takes. */
+export interface Stance {
+  stagger: number;
+  stepSeconds: number;
+}
+
+export const USUAL_STANCE: Stance = { stagger: 0.08, stepSeconds: 0.16 };
 
 // Reused every frame.
 const home = new THREE.Vector3();
@@ -115,9 +123,12 @@ export class Footwork {
   private strides: [Stride[], Stride[]] = [[], []]; // per foot, in order
 
   update(input: FootworkInput, deltaSeconds: number): void {
-    if (!this.isPlaced) {
+    if (!this.isPlaced || this.feet[LEFT].world.distanceTo(input.position) > MOVED_AWAY) {
       this.isPlaced = true;
+      this.isRunning = false;
+      this.isSpiking = false;
       for (const index of [LEFT, RIGHT]) {
+        this.feet[index] = createFoot();
         this.feet[index].yaw = standingYaw(index, input);
         standingPosition(index, input, this.feet[index].world);
       }
@@ -257,7 +268,7 @@ export class Footwork {
       if (!step) continue;
 
       step.elapsed += deltaSeconds;
-      const progress = Math.min(step.elapsed / STEP_SECONDS, 1);
+      const progress = Math.min(step.elapsed / input.stance.stepSeconds, 1);
       const eased = THREE.MathUtils.smoothstep(progress, 0, 1);
       standingPosition(index, input, home); // keeps aiming at the right spot if the body moves
       foot.world.lerpVectors(step.from, home, eased);
@@ -356,7 +367,7 @@ function standingPosition(index: number, input: FootworkInput, out: THREE.Vector
   const forward = forwardOf(input.bodyYaw);
   const right = forwardOf(input.bodyYaw - Math.PI / 2);
   const sideways = SIDES[index] * (STAND_HALF_WIDTH + CROUCH_EXTRA_WIDTH * input.crouch);
-  const ahead = index === input.leadFoot ? STAND_STAGGER : -STAND_STAGGER;
+  const ahead = index === input.leadFoot ? input.stance.stagger : -input.stance.stagger;
   return out.set(
     input.position.x + right.x * sideways + forward.x * ahead,
     input.position.y + ANKLE_HEIGHT,

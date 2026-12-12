@@ -8,6 +8,7 @@ import { KeyboardInput } from './input/keyboard';
 import { HumanController } from './input/humanController';
 import { CpuController } from './input/cpuController';
 import { CPU } from './gameplay/actionConfig';
+import { startServe } from './gameplay/serve';
 import { updatePlayerActions } from './gameplay/playerActions';
 import { ContactEvent, PlayerState, createPlayerState } from './gameplay/playerState';
 import { updatePlayerMovement } from './systems/playerMovement';
@@ -51,8 +52,8 @@ const players = [
 for (const { visual } of players) scene.add(visual.object);
 
 // Ball: physics state and a separate visual that only reads it.
-// It starts above the human's half and simply drops, so you can see gravity and settling on load.
 const ballState = createBallState({ x: 0, y: 1.5, z: 6 }, BALL_RADIUS);
+startServe(human, ballState);
 const ballVisual = new BallVisual(BALL_RADIUS);
 const landingMarker = new LandingMarker();
 const contactEffects = new ContactEffects();
@@ -65,6 +66,12 @@ function showContact(player: PlayerState, contact: ContactEvent): void {
   contactPopup.show(contact);
   if (contact.kind === 'set') {
     ballVisual.squash(ballState.velocity, 0.12);
+    return;
+  }
+  if (contact.kind === 'serve') {
+    clock.hold(0.02 + 0.03 * contact.quality);
+    ballVisual.squash(ballState.velocity, 0.15 + 0.2 * contact.quality);
+    contactEffects.flash(contact.position, contact.quality);
     return;
   }
   if (contact.kind === 'spike') {
@@ -106,16 +113,16 @@ startGameLoop(
     // and the visuals copy the result.
     humanController.update();
     cpuController.update();
-    let isSpiked = false;
+    let isHit = false;
     for (const { state } of players) {
       const contact = updatePlayerActions(state, ballState, deltaSeconds);
       if (contact) showContact(state, contact);
-      if (contact?.kind === 'spike') isSpiked = true;
+      if (contact?.kind === 'spike' || contact?.kind === 'serve') isHit = true;
       updatePlayerMovement(state, deltaSeconds);
       updatePlayerFacing(state, ballState, deltaSeconds);
     }
-    // A spiked ball leaves on the next frame, so the hit pause shows it on the hand and not already far away.
-    if (!isSpiked) stepBall(ballState, deltaSeconds);
+    // A spiked or served ball leaves on the next frame, so the hit pause shows it on the hand and not already far away.
+    if (!isHit) stepBall(ballState, deltaSeconds);
 
     for (const { state, visual } of players) visual.update(state, ballState.position, deltaSeconds);
     ballVisual.update(ballState, deltaSeconds);

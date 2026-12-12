@@ -65,6 +65,19 @@ export interface SpikeAction {
   swing: Swing | null; // null until the second press. One per jump
 }
 
+/**
+ * hold: ball in hand behind the baseline, free to move along it. lift: the hand carries it up.
+ * toss: it is in the air, to be hit on the way down. `elapsed` is seconds in the lift or the toss.
+ */
+export interface ServeAction {
+  kind: 'serve';
+  phase: 'hold' | 'lift' | 'toss';
+  elapsed: number;
+  startZ: number;          // where the player stood at the toss, before the step in
+  touch: BallTouch | null; // the toss and then the hit, to notice when the ball is taken away
+  swing: Swing | null;     // null until the second press
+}
+
 /** What a player is doing. One thing at a time. */
 export type PlayerAction =
   | { kind: 'free' }
@@ -72,6 +85,7 @@ export type PlayerAction =
   | { kind: 'receive'; elapsed: number; reach: THREE.Vector3 }
   | SetAction
   | SpikeAction
+  | ServeAction
   | { kind: 'recover'; remaining: number };
 
 /** The one-word summary of a contact: how good it was or, if it was poor, the main reason. */
@@ -90,10 +104,10 @@ export type ContactVerdict =
 
 /** A player touched the ball. Effects, feedback and debug tools read this. */
 export interface ContactEvent {
-  kind: 'receive' | 'set' | 'spike';
+  kind: 'serve' | 'receive' | 'set' | 'spike';
   position: THREE.Vector3; // the ball's center at contact
   quality: number;         // 0..1, positioning and timing combined
-  positioning: number;     // 0..1. For a spike: the synchronization with the set
+  positioning: number;     // 0..1. For a spike: the synchronization with the set. Always 1 for a serve
   timing: number;          // 0..1. Always 1 for a set, which has no timing
   lead: number;            // seconds between the press and the ball's arrival. 0 for a set
   verdict: ContactVerdict;

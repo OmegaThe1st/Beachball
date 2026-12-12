@@ -5,7 +5,7 @@ import { BALL_RADIUS, HALF_LENGTH, HALF_WIDTH } from '../world/constants';
  * inFlight: in the air (including small bounces)
  * grounded: touching the sand and still sliding
  * settled:  at rest on the sand
- * guided:   in a setter's hands for a moment. The set moves it, so physics leaves it alone
+ * guided:   in a player's hands (a set, or a serve before the toss). The action moves it, so physics leaves it alone
  */
 export type BallPhase = 'inFlight' | 'grounded' | 'settled' | 'guided';
 
@@ -29,7 +29,7 @@ export interface BallLanding {
 
 /** The last time a player played the ball. A new object for every touch, so touches can be told apart. */
 export interface BallTouch {
-  kind: 'receive' | 'set' | 'spike';
+  kind: 'serve' | 'receive' | 'set' | 'spike';
   half: CourtHalf;
   by: object | null; // the player, only ever compared. null = a debug ball
 }

@@ -126,6 +126,39 @@ export const SPIKE = {
   topspin: 25,         // radians per second, visual only
 } as const;
 
+/**
+ * Serve: a standing float. The first press tosses the ball, the second hits it on the way down.
+ * Quality is timing only, and where the server stands along the baseline is the aim.
+ * Places are from the feet: `side` toward the hitting arm, `forward` toward the net.
+ */
+export const SERVE = {
+  start: { x: 1, behindLine: 0.75 },
+  movementScale: 0.5, // along the baseline, with the ball in hand
+
+  hold: { side: -0.1, forward: 0.42, height: 1.08 },
+  release: { side: -0.08, forward: 0.44, height: 1.5 },
+  liftSeconds: 0.3,   // the hand carries the ball from hold to release
+  tossHeight: 3.05,   // top of the toss. Higher = more time to judge it, but a faster ball to hit
+  step: { from: 0.25, seconds: 0.34, distance: 0.3 }, // into the court, in seconds from the release
+  contact: { side: 0.2, forward: 0.36, height: 2 },
+
+  // Lead = seconds between the press and the ball reaching contact height, as in RECEIVE.
+  // A press even earlier than tooEarly is ignored instead of wasting the toss.
+  timing: { tooLate: -0.06, perfectFrom: 0.02, perfectTo: 0.13, tooEarly: 0.32 },
+  qualityAtTimingEdge: 0.25,
+  minSwingSeconds: 0.05,
+  followThroughSeconds: 0.25,
+  recoverySeconds: 0.1,
+
+  // The shot: straight ahead and deep.
+  depth: 6.4,
+  flightSeconds: { best: 1, worst: 1.35 }, // to the sand. A poor contact is a slow, easy ball
+  netClearance: 0.2,
+  earlyOvershoot: 3,  // the worst early press floats this much deeper, which is out
+  lateDrop: 4,        // the worst late press sends the ball down this much faster (m/s), into the net
+  spin: 0.5,          // radians per second: a float hardly turns. Visual only
+} as const;
+
 /** The CPU teammate. It presses the same commands as a person, so these only decide when and where. */
 export const CPU = {
   // Where it waits between balls. x is to the right, facing the net. The human starts there too.

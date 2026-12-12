@@ -22,3 +22,13 @@ export function flightSeconds(fromHeight: number, apexHeight: number, toHeight: 
   const apex = Math.max(apexHeight, fromHeight + 0.05, toHeight + 0.05);
   return Math.sqrt((2 * (apex - fromHeight)) / GRAVITY) + Math.sqrt((2 * (apex - toHeight)) / GRAVITY);
 }
+
+/**
+ * The shortest flight from `from` to `to` that still crosses the net plane at `height`. A slower ball
+ * arcs higher in between. 0 = even a straight line clears it.
+ */
+export function secondsToClear(from: Point3, to: Point3, height: number): number {
+  const share = from.z / (from.z - to.z); // of the way, where the net is
+  const missing = height - (from.y + (to.y - from.y) * share);
+  return missing <= 0 ? 0 : Math.sqrt((2 * missing) / (GRAVITY * share * (1 - share)));
+}

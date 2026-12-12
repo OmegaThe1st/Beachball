@@ -4,7 +4,7 @@ import { BallState, Point3, launchBall } from '../physics/ballState';
 import { GRAVITY, NET_HEIGHT } from '../world/constants';
 import { SET, SPIKE, SetTempo, TOUCH_LOCKOUT_SECONDS } from './actionConfig';
 import { followCurve } from './curve';
-import { velocityToArrive } from './launchSolver';
+import { secondsToClear, velocityToArrive } from './launchSolver';
 import {
   ApproachPoint,
   ContactEvent,
@@ -268,16 +268,6 @@ function hit(player: PlayerState, tempo: SetTempo, swing: Swing, ball: BallState
   };
   player.lastContact = event;
   return event;
-}
-
-/**
- * The shortest flight from `from` to `to` that still crosses the net plane at `height`. A slower ball
- * arcs higher in between. 0 = even a straight line clears it.
- */
-function secondsToClear(from: Point3, to: Point3, height: number): number {
-  const share = from.z / (from.z - to.z); // of the way, where the net is
-  const missing = height - lerp(from.y, to.y, share);
-  return missing <= 0 ? 0 : Math.sqrt((2 * missing) / (GRAVITY * share * (1 - share)));
 }
 
 function rateAlignment(distance: number): number {

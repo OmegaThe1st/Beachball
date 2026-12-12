@@ -10,8 +10,9 @@ import {
   PLAYER_MAX_LEAN,
   PLAYER_MAX_SPEED,
 } from '../world/constants';
+import { SERVE as SERVE_ACTION } from '../gameplay/actionConfig';
 import { AIR_SECONDS, secondsSinceTakeoff } from '../gameplay/spike';
-import { Footwork, groundShare } from './footwork';
+import { Footwork, Stance, USUAL_STANCE, groundShare } from './footwork';
 import { Keyframe, sampleKeyframes } from './keyframes';
 import { LEFT, RIGHT, RigPose, SIDES, STANDING_PELVIS_HEIGHT, createRigPose, toHandSpace } from './playerRig';
 
@@ -92,6 +93,27 @@ const SPIKE_FADE_IN_SECONDS = 0.2; // from the start of the approach
 const SPIKE_FADE_OUT = { from: AIR_SECONDS + 0.1, to: AIR_SECONDS + 0.34 };
 const SPIKE_HIP_TWIST = 0.5; // share of the chest's twist the hips follow
 
+// Serving, in the same terms, in seconds from the ball leaving the hand. Both arms rise with the toss. Then
+// the hitting elbow goes back beside the head while the other arm points at the ball, and the body waits
+// there for the swing. The last pose is for a toss that is never hit. While the ball is still in the
+// hand, that hand stays under the ball itself.
+const SERVE_KEYS: readonly Keyframe<SpikeName>[] = [
+  { at: -0.3, drop: 0.08, tilt: 0.12, twist: 0.1, hipsForward: 0, elbowUp: 0, hitX: 0.1, hitY: -0.26, hitZ: -0.38, otherX: 0.1, otherY: -0.4, otherZ: -0.4 },
+  { at: -0.14, drop: 0.16, tilt: 0.16, twist: 0.12, hipsForward: 0, elbowUp: 0, hitX: 0.16, hitY: -0.3, hitZ: -0.36, otherX: 0.1, otherY: -0.4, otherZ: -0.4 },
+  { at: 0, drop: 0.05, tilt: 0.02, twist: 0.2, hipsForward: 0, elbowUp: 0.1, hitX: 0.24, hitY: -0.04, hitZ: -0.36, otherX: 0.1, otherY: 0.1, otherZ: -0.46 },
+  { at: 0.2, drop: 0.04, tilt: -0.06, twist: 0.35, hipsForward: 0.02, elbowUp: 0.5, hitX: 0.32, hitY: 0.16, hitZ: -0.2, otherX: 0.13, otherY: 0.46, otherZ: -0.28 },
+  { at: 0.5, drop: 0.07, tilt: -0.12, twist: 0.6, hipsForward: 0.03, elbowUp: 1, hitX: 0.34, hitY: 0.2, hitZ: 0.12, otherX: 0.14, otherY: 0.5, otherZ: -0.24 },
+  { at: 0.85, drop: 0.06, tilt: -0.14, twist: 0.62, hipsForward: 0.06, elbowUp: 1, hitX: 0.34, hitY: 0.2, hitZ: 0.14, otherX: 0.16, otherY: 0.38, otherZ: -0.36 },
+  { at: 1.25, drop: 0.1, tilt: 0.16, twist: 0.1, hipsForward: 0, elbowUp: 0, hitX: 0.24, hitY: -0.3, hitZ: -0.28, otherX: 0.24, otherY: -0.3, otherZ: -0.28 },
+];
+const SERVE_FADE_IN_RATE = 12; // per second
+const SERVE_FADE_OUT_SECONDS = 0.3;
+const SERVE_STANCE: Stance = { stagger: 0.3, stepSeconds: SERVE_ACTION.step.seconds }; // after the step in
+const SERVE_HIT_DROP = -0.03;  // at contact the legs are straight...
+const SERVE_HEEL = { height: 0.09, toeDown: 0.6 }; // ...and the back foot is on its toes
+const SERVE_HAND_UNDER_BALL = 0.18;
+const SERVE_LET_GO_SECONDS = 0.12; // after the release the hand eases away from the ball's path
+
 // The swing, in seconds from contact, on top of the poses above. Until contact the body moves from
 // wherever it is into the first pose, with the hand going to the ball itself; then it follows through:
 // the arm comes down across the body and the chest folds over it.
@@ -153,6 +175,10 @@ export class PlayerAnimator {
   private readonly handLag = new THREE.Vector3();  // how far that was from the ball at first touch; fades out
   private spikeAmount = 0;   // 0 = not spiking, 1 = the poses in SPIKE_KEYS
   private spikeTime = 0;     // seconds since takeoff; keeps running through the landing
+  private spikeKeys = SPIKE_KEYS;   // or SERVE_KEYS: a serve is animated as a spike without the jump
+  private spikeFadeOut = SPIKE_FADE_OUT;
+  private ballInHand = 0;    // 1 = a server's hand is under the ball, fading once it is let go
+  private readonly heldBall = new THREE.Vector3(); // from the feet
   private swingProgress = 0; // 0 = arm cocked, 1 = the hand has reached the ball
   private swingSince = 0;    // seconds since it did; negative before
   private readonly swingPoint = new THREE.Vector3();  // where the hand meets the ball, from the feet
@@ -179,7 +205,7 @@ export class PlayerAnimator {
     this.seenContact = state.lastContact;
     this.updateReceive(state, newContact, deltaSeconds);
     this.updateSet(state, newContact, lookAt, deltaSeconds);
-    this.updateSpike(state, deltaSeconds);
+    this.updateSpike(state, lookAt, deltaSeconds);
     const receive = this.receiveAmount;
     const set = this.setAmount;
     const spike = this.spikeAmount;
@@ -188,9 +214,10 @@ export class PlayerAnimator {
     const bodySwing = THREE.MathUtils.smoothstep(this.swingProgress, 0, 1) * swingLeft;
     const armSwing = this.swingProgress ** 2 * swingLeft;
     const swingPose = (name: SwingName): number => sampleKeyframes(SWING_KEYS, name, this.swingSince);
+    const isServe = this.spikeKeys === SERVE_KEYS;
     const spikePose = (name: SpikeName): number => {
-      const pose = sampleKeyframes(SPIKE_KEYS, name, this.spikeTime);
-      if (name === 'drop') return pose;
+      const pose = sampleKeyframes(this.spikeKeys, name, this.spikeTime);
+      if (name === 'drop') return isServe ? THREE.MathUtils.lerp(pose, SERVE_HIT_DROP, bodySwing) : pose;
       if (name === 'hipsForward') return pose * (1 - bodySwing);
       const isHand = name === 'hitX' || name === 'hitY' || name === 'hitZ' || name === 'elbowUp';
       return THREE.MathUtils.lerp(pose, swingPose(name), isHand ? armSwing : bodySwing);
@@ -210,6 +237,7 @@ export class PlayerAnimator {
         hipYaw,
         leadFoot,
         crouch: receive,
+        stance: hasSteppedIn(state) ? SERVE_STANCE : USUAL_STANCE,
         spike:
           state.action.kind === 'spike'
             ? {
@@ -224,6 +252,11 @@ export class PlayerAnimator {
       deltaSeconds,
     );
     this.footwork.writeTo(pose.feet, state.position);
+    if (isServe) {
+      const backFoot = pose.feet[1 - leadFoot];
+      backFoot.ankle.y += SERVE_HEEL.height * bodySwing * spike;
+      backFoot.toeDown += SERVE_HEEL.toeDown * bodySwing * spike;
+    }
 
     const blend = 1 - Math.exp(-BLEND_RATE * deltaSeconds);
     const wantedRun = this.footwork.isRunning ? Math.min(speed / PLAYER_MAX_SPEED, 1) : 0;
@@ -299,7 +332,13 @@ export class PlayerAnimator {
         platform.set(side * spikePose('hitX'), spikePose('hitY'), spikePose('hitZ'));
         const settled = Math.min(Math.max(this.swingSince, 0) / SWING_HAND_SETTLE_SECONDS, 1);
         platform.addScaledVector(this.swingOffset, armSwing * (1 - settled) ** 2);
-      } else platform.set(side * spikePose('otherX'), spikePose('otherY'), spikePose('otherZ'));
+      } else {
+        platform.set(side * spikePose('otherX'), spikePose('otherY'), spikePose('otherZ'));
+        if (this.ballInHand > 0) {
+          toHandSpace(pose, this.heldBall, ballAtHit);
+          platform.lerp(ballAtHit, this.ballInHand);
+        }
+      }
       pose.hands[index].lerp(platform, spike);
       pose.elbowsUp[index] = isHitting ? spikePose('elbowUp') * spike : 0;
     }
@@ -371,11 +410,26 @@ export class PlayerAnimator {
   }
 
   /** Follows the clock of the approach and jump, and lets the landing fade into whatever comes next. */
-  private updateSpike({ action }: PlayerState, deltaSeconds: number): void {
+  private updateSpike({ action, position }: PlayerState, ball: THREE.Vector3, deltaSeconds: number): void {
     const { smoothstep } = THREE.MathUtils;
-    if (action.kind === 'spike') {
-      this.spikeTime = secondsSinceTakeoff(action);
-      this.spikeAmount = smoothstep(action.elapsed, 0, SPIKE_FADE_IN_SECONDS);
+    this.ballInHand = Math.max(this.ballInHand - deltaSeconds / SERVE_LET_GO_SECONDS, 0);
+    if (action.kind === 'spike' || action.kind === 'serve') {
+      if (action.kind === 'spike') {
+        this.spikeKeys = SPIKE_KEYS;
+        this.spikeFadeOut = SPIKE_FADE_OUT;
+        this.spikeTime = secondsSinceTakeoff(action);
+        this.spikeAmount = smoothstep(action.elapsed, 0, SPIKE_FADE_IN_SECONDS);
+      } else {
+        this.spikeKeys = SERVE_KEYS;
+        this.spikeTime = action.phase === 'toss' ? action.elapsed : action.elapsed - SERVE_ACTION.liftSeconds;
+        this.spikeFadeOut = { from: this.spikeTime, to: this.spikeTime + SERVE_FADE_OUT_SECONDS };
+        this.spikeAmount += (1 - this.spikeAmount) * (1 - Math.exp(-SERVE_FADE_IN_RATE * deltaSeconds));
+        if (action.phase !== 'toss') {
+          this.ballInHand = 1;
+          this.heldBall.subVectors(ball, position);
+          this.heldBall.y -= SERVE_HAND_UNDER_BALL;
+        }
+      }
       const { swing } = action;
       this.swingProgress = swing ? Math.min(swing.elapsed / swing.contactAt, 1) : 0;
       this.swingSince = swing ? swing.elapsed - swing.contactAt : -1;
@@ -383,7 +437,7 @@ export class PlayerAnimator {
     } else if (this.spikeAmount > 0) {
       this.spikeTime += deltaSeconds;
       this.swingSince += deltaSeconds;
-      const left = 1 - smoothstep(this.spikeTime, SPIKE_FADE_OUT.from, SPIKE_FADE_OUT.to);
+      const left = 1 - smoothstep(this.spikeTime, this.spikeFadeOut.from, this.spikeFadeOut.to);
       this.spikeAmount = Math.min(this.spikeAmount, left);
     }
   }
@@ -451,6 +505,11 @@ export class PlayerAnimator {
       .setFromAxisAngle(UP, state.yaw + this.headYaw)
       .multiply(turn.setFromAxisAngle(axis.set(1, 0, 0), this.headPitch));
   }
+}
+
+/** The server has begun the step into the court, or stands there after it. */
+function hasSteppedIn({ action }: PlayerState): boolean {
+  return action.kind === 'serve' && action.phase === 'toss' && action.elapsed >= SERVE_ACTION.step.from;
 }
 
 /** A rotation that faces `yaw`, then tips toward `tiltToward` (its length is the angle in radians). */

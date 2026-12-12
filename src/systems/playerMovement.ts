@@ -22,17 +22,21 @@ const previousVelocity = new THREE.Vector3();
 /**
  * Moves a player across the sand according to their commands. Works for either half.
  * A spike moves the player itself (gameplay/spike.ts), so then only the limits apply.
+ * A server starts behind the baseline: they may stay there or come in, but not go further out.
  */
 export function updatePlayerMovement(player: PlayerState, deltaSeconds: number): void {
+  const farthest = Math.max(MAX_NET_DISTANCE, player.position.z * sideSign(player.half));
   if (player.action.kind !== 'spike') steer(player, deltaSeconds);
-  keepInsideOwnHalf(player);
+  keepInsideOwnHalf(player, farthest);
 }
 
 function steer(player: PlayerState, deltaSeconds: number): void {
-  const { commands, position, velocity } = player;
+  const { action, commands, position, velocity } = player;
 
   // 1. The velocity we want. Limited to length 1 so diagonals are not faster.
-  wantedVelocity.set(commands.moveX, 0, commands.moveZ).clampLength(0, 1);
+  // A server only moves along the baseline, and stands still once the ball goes up.
+  if (action.kind !== 'serve') wantedVelocity.set(commands.moveX, 0, commands.moveZ).clampLength(0, 1);
+  else wantedVelocity.set(action.phase === 'hold' ? commands.moveX : 0, 0, 0).clampLength(0, 1);
   const hasInput = wantedVelocity.lengthSq() > 0;
   wantedVelocity.multiplyScalar(PLAYER_MAX_SPEED * player.movementScale);
 
@@ -64,7 +68,7 @@ function moveToward(current: THREE.Vector3, target: THREE.Vector3, maxChange: nu
 }
 
 /** Stops the player at the lines and the net, and cancels the speed going into them. */
-function keepInsideOwnHalf(player: PlayerState): void {
+function keepInsideOwnHalf(player: PlayerState, farthest: number): void {
   const { position, velocity } = player;
   const sign = sideSign(player.half);
 
@@ -75,7 +79,7 @@ function keepInsideOwnHalf(player: PlayerState): void {
   }
 
   const netDistance = position.z * sign;
-  const allowed = THREE.MathUtils.clamp(netDistance, MIN_NET_DISTANCE, MAX_NET_DISTANCE);
+  const allowed = THREE.MathUtils.clamp(netDistance, MIN_NET_DISTANCE, farthest);
   if (netDistance !== allowed) {
     position.z = allowed * sign;
     const isMovingOut = velocity.z * sign * (netDistance - allowed) > 0;
