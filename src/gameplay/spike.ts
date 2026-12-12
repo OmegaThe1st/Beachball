@@ -14,6 +14,7 @@ import {
   SpikeAction,
   Swing,
   canTouch,
+  dutyOf,
   sideSign,
 } from './playerState';
 
@@ -31,7 +32,7 @@ export const AIR_SECONDS = 2 * SECONDS_TO_PEAK;
  * choice afterwards, the spiker still goes for the old one.
  */
 export function tryStartSpike(player: PlayerState, ball: BallState): boolean {
-  if (player.role !== 'spiker') return false;
+  if (dutyOf(player, ball) !== 'spiker') return false;
   const choice = availableSet(player, ball);
   if (choice === null || player.commands.take('spike') === null) return false;
 
@@ -147,11 +148,10 @@ function planApproach(
 /** Works out, at the moment of the press, whether the hand will meet the ball, when and where. */
 function planSwing(player: PlayerState, action: SpikeAction, ball: BallState, pressAge: number): Swing {
   const airTime = secondsSinceTakeoff(action);
-  const usualPoint = contactPoint(player);
   const swing: Swing = {
     elapsed: pressAge,
     contactAt: SPIKE.whiffSwingSeconds,
-    point: usualPoint.clone(),
+    point: contactPoint(player),
     offset: new THREE.Vector3(),
     lead: 0,
     touch: ball.lastTouch,
@@ -159,19 +159,10 @@ function planSwing(player: PlayerState, action: SpikeAction, ball: BallState, pr
     hasHit: false,
   };
   if (ball.landing !== null) swing.miss = 'late';
-  if (!canTouch(player, ball) || ball.lastTouch?.kind !== 'set' || ball.lastTouch.by === player) return swing;
+  if (!canTouch(player, ball) || ball.lastTouch?.kind !== 'set') return swing;
 
-  // Gravity pulls the ball and the jumping player equally, so seen from the player the ball moves in a
-  // straight line. Its closest point to the hand's usual place follows directly.
-  const fromFeet = new THREE.Vector3().subVectors(ball.position, player.position);
-  const passing = new THREE.Vector3(
-    ball.velocity.x,
-    ball.velocity.y - (JUMP_SPEED - GRAVITY * airTime),
-    ball.velocity.z + sideSign(player.half) * SPIKE.jump.forwardSpeed,
-  );
-  const offset = fromFeet.clone().sub(usualPoint);
-  const arrival = -offset.dot(passing) / Math.max(passing.lengthSq(), 1e-6);
-  swing.offset.copy(offset).addScaledVector(passing, arrival);
+  const { fromFeet, passing, offset, arrival } = predictBallPassing(player, action, ball);
+  swing.offset.copy(offset);
   swing.lead = pressAge + arrival;
 
   const { tooLate, tooEarly } = SPIKE.timing[action.tempo];
@@ -186,6 +177,30 @@ function planSwing(player: PlayerState, action: SpikeAction, ball: BallState, pr
     swing.point.copy(fromFeet).addScaledVector(passing, untilContact);
   }
   return swing;
+}
+
+interface BallPassing {
+  fromFeet: THREE.Vector3; // where the ball is now, measured from the player's feet
+  passing: THREE.Vector3;  // its velocity as the player sees it
+  arrival: number;         // seconds until it is closest to the hand's usual place
+  offset: THREE.Vector3;   // how far from that place it then is
+}
+
+/**
+ * How the ball will pass a player who is in the air. Gravity pulls the ball and the jumping player
+ * equally, so seen from the player the ball moves in a straight line and its closest point to the
+ * hand's usual place follows directly.
+ */
+export function predictBallPassing(player: PlayerState, action: SpikeAction, ball: BallState): BallPassing {
+  const fromFeet = new THREE.Vector3().subVectors(ball.position, player.position);
+  const passing = new THREE.Vector3(
+    ball.velocity.x,
+    ball.velocity.y - (JUMP_SPEED - GRAVITY * secondsSinceTakeoff(action)),
+    ball.velocity.z + sideSign(player.half) * SPIKE.jump.forwardSpeed,
+  );
+  const offset = fromFeet.clone().sub(contactPoint(player));
+  const arrival = -offset.dot(passing) / Math.max(passing.lengthSq(), 1e-6);
+  return { fromFeet, passing, arrival, offset: offset.addScaledVector(passing, arrival) };
 }
 
 function updateSwing(
@@ -307,7 +322,7 @@ export function secondsSinceTakeoff(action: SpikeAction): number {
 }
 
 /** The teammate's choice for the pass in the air, or for the set that is already on its way. */
-function availableSet({ teammate }: PlayerState, ball: BallState): SetChoice | null {
+export function availableSet({ teammate }: PlayerState, ball: BallState): SetChoice | null {
   if (teammate === null || ball.landing !== null) return null;
   if (teammate.setChoice !== null) return teammate.setChoice;
   const { lastSet } = teammate;
@@ -315,7 +330,7 @@ function availableSet({ teammate }: PlayerState, ball: BallState): SetChoice | n
 }
 
 /** Where to leave the sand so the hitting shoulder is behind the ball at the top of the jump. */
-function takeoffSpot(player: PlayerState, choice: SetChoice): THREE.Vector3 {
+export function takeoffSpot(player: PlayerState, choice: SetChoice): THREE.Vector3 {
   const sign = sideSign(player.half);
   const { x, z } = contactPoint(player);
   return new THREE.Vector3(

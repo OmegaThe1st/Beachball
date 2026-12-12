@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Beach volleyball game prototype: Three.js + TypeScript + Vite, no UI framework. It is built in milestones.
 
-This branch (`milestone-3-revamped`) restarts the gameplay mechanics from the Milestone 2 baseline. It has the court, ball physics, player foundations (movement with weight, facing, a command queue), and a jointed player with idle, run, turn and stop animation. The receive, the set and the spike exist. The teammate only appears while the human is the spiker, and stands still and sets. There is no CPU control, and the red player only turns to watch the ball. The earlier Milestone 3 mechanics live on `main`: copy individual pieces over when a step needs them, do not merge them.
+This branch (`milestone-3-revamped`) restarts the gameplay mechanics from the Milestone 2 baseline. It has the court, ball physics, player foundations (movement with weight, facing, a command queue), and a jointed player with idle, run, turn and stop animation. The receive, the set and the spike exist. A simple CPU teammate plays the other role, so a whole receive, set and spike works. The red player has no controller and only turns to watch the ball. The earlier Milestone 3 mechanics live on `main`: copy individual pieces over when a step needs them, do not merge them.
 
 ## Commands
 
@@ -27,11 +27,15 @@ There is no test runner or linter. Behavior is checked by playing with the debug
 
 ## Architecture
 
-`main.ts` wires everything and owns the frame order, which matters: `clock.tick` → `HumanController.update` (keys to commands) → `updatePlayerActions` (may launch the ball) → `updatePlayerMovement` → `updatePlayerFacing` → `stepBall` → visuals → `gameCamera.update` → `commands.endFrame` → `input.endFrame`. `justPressed`/`justReleased` are only valid until `input.endFrame()`.
+`main.ts` wires everything and owns the frame order, which matters: `clock.tick` → `HumanController.update` and `CpuController.update` (write commands) → `updatePlayerActions` (may launch the ball) → `updatePlayerMovement` → `updatePlayerFacing` → `stepBall` → visuals → `gameCamera.update` → `commands.endFrame` → `input.endFrame`. `justPressed`/`justReleased` are only valid until `input.endFrame()`.
 
 **One clock.** Every system uses the game seconds from `GameClock.tick`, so slow motion affects players, ball and timing alike. Don't use real time in gameplay.
 
-**Commands, not keys.** `PlayerCommands` holds a move direction and a short queue of presses. A controller (keyboard now, CPU later) writes it; movement and actions only read it. Key bindings per role are in `input/humanController.ts`. A press waits up to `COMMAND_QUEUE_SECONDS` for `take()`, which returns its age, so timing checks can account for when the key was really pressed. Change roles with `setRole`, which drops waiting presses.
+**Commands, not keys.** `PlayerCommands` holds a move direction and a short queue of presses. A controller (keyboard or CPU) writes it; movement and actions only read it. Key bindings per role are in `input/humanController.ts`. A press waits up to `COMMAND_QUEUE_SECONDS` for `take()`, which returns its age, so timing checks can account for when the key was really pressed. Change roles with `setRole`, which drops waiting presses.
+
+**Role vs. duty.** `role` is fixed for the match; `dutyOf` says what a player must do right now. They differ only when the setter took the first ball: the spiker then makes the basic set (`SET.basic`, `SetChoice.isFixed`) and the setter attacks. It is derived from `BallState.lastTouch`, so there is nothing to reset. Gameplay and key bindings ask `dutyOf`, not `role`.
+
+**CPU teammate** (`input/cpuController.ts`, numbers in `CPU`). It only writes commands and decides anew each frame. The spiker takes the first ball unless the setter is already there; a CPU setter only takes one the spiker cannot reach. Its presses have a small random error.
 
 **Actions.** `PlayerState.action` is a union with one action at a time. `updatePlayerActions` starts an action when the player is free and a press is waiting, advances it, sets `movementScale`, and returns a `ContactEvent` when the ball is hit. `showContact` in `main.ts` turns that event into effects (hit pause, squash, flash, sand, popup), so action code never touches visuals. Aim with `launchSolver.ts`: pick a target and a flight time and `velocityToArrive` gives the velocity. `ballPrediction.ts` finds the moment of contact between frames, which keeps results the same at any frame rate.
 
@@ -57,6 +61,7 @@ There is no test runner or linter. Behavior is checked by playing with the debug
 
 - **Roles:** Setter and Spiker, chosen before a match. 1v1 is one human plus a CPU teammate per team; 2v2 is all human. Mechanics must work identically for human and CPU, so actions take commands rather than reading the keyboard. Advanced CPU behavior and multiplayer are out of scope for now.
 - **Receive:** reactive. Positioning and timing decide pass quality.
+- **Setter takes the first ball:** roles swap for that rally. The spiker makes a basic middle, slow set and the setter attacks it.
 - **Set:** J cycles the position (left, middle, right) and K cycles the tempo (slow, medium, fast), independently. Every pass starts at left and slow. Choosing is open from the moment the pass goes up until the ball leaves the hands. The set itself is automatic if the setter is in position. The ball is never literally caught and held. No timing indicator. Trajectory and arrival time follow the tempo.
 - **Spike:** the first J commits to the set selection at that moment and starts an automatic approach and jump with movement locked. The second J hits. Synchronization (alignment, contact height, quality of the execution window) and execution timing (contact quality) are separate. A badly timed but reachable ball gives poor contact; out of reach is a miss.
 - **Handedness:** players are right-handed. Define poses by hitting arm and other arm, so it stays one setting.
@@ -66,4 +71,4 @@ There is no test runner or linter. Behavior is checked by playing with the debug
 
 `src/debug/` is temporary and meant to be deletable: remove the files and their lines in `main.ts`. Don't make gameplay code depend on it. Each tool registers its own `keydown` listener outside `KeyboardInput`, so check both places for key conflicts.
 
-`V` is a good teammate pass to the setter and `B` an off-target one. Keys 1-6 fire ball presets, 7-9 are repeatable serves for practising the receive, `0` is a random serve, `R` resets the ball, and `T` toggles slow motion for the whole game. `P` switches the human's role (the teammate takes the other one). As the spiker, `N` and `M` choose the position and tempo the practice setter uses, and a panel compares the top of the jump with the ball's arrival and describes the last swing. `C` switches between the match camera and the old one, and `H` hides the panels. The right-hand panel shows waiting presses. From the browser console: `ballDebug.launch({ velocity: [x,y,z], spin: [x,y,z], from: [x,y,z] })`.
+`V` is a good teammate pass to the setter and `B` an off-target one. Keys 1-6 fire ball presets, 7-9 are repeatable serves for practising the receive, `0` is a random serve, `R` resets the ball, and `T` toggles slow motion for the whole game. `P` switches the human's role (the teammate takes the other one). As the spiker, `N` and `M` fix the position and tempo the CPU setter uses ("any" = its own choice), and a panel compares the top of the jump with the ball's arrival and describes the last swing. `C` switches between the match camera and the old one, and `H` hides the panels. The right-hand panel shows waiting presses. From the browser console: `ballDebug.launch({ velocity: [x,y,z], spin: [x,y,z], from: [x,y,z] })`.

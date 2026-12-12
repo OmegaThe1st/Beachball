@@ -2,9 +2,10 @@
 // To remove it later: delete this file and its two lines in main.ts.
 
 import { GameClock } from '../core/gameClock';
-import { PlayerState, setRole } from '../gameplay/playerState';
+import { PlayerState, dutyOf, setRole } from '../gameplay/playerState';
+import { BallState } from '../physics/ballState';
 
-export function installPlayerDebug(player: PlayerState, clock: GameClock): void {
+export function installPlayerDebug(player: PlayerState, clock: GameClock, ball: BallState): void {
   window.addEventListener('keydown', (event) => {
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.code !== 'KeyP') return;
@@ -26,6 +27,7 @@ export function installPlayerDebug(player: PlayerState, clock: GameClock): void 
   };
 
   const refresh = (): void => {
+    const duty = dutyOf(player, ball);
     const waiting = player.commands.waiting
       .map(({ command, age }) => `${command} (${Math.round(age * 1000)} ms)`)
       .join(', ');
@@ -44,8 +46,8 @@ export function installPlayerDebug(player: PlayerState, clock: GameClock): void 
       'P     Switch role\n' +
       'C     Switch camera (new / old)\n' +
       'H     Hide / show these panels\n' +
-      `\nrole:   ${player.role}\n` +
-      `keys:   ${KEYS[player.role]}\n` +
+      `\nrole:   ${player.role}${duty === player.role ? '' : ` (now: ${duty})`}\n` +
+      `keys:   ${KEYS[duty]}\n` +
       `speed:  ${player.velocity.length().toFixed(2)} m/s\n` +
       `facing: ${Math.round((player.yaw * 180) / Math.PI) || 0} deg\n` +
       `action: ${player.action.kind}\n` +

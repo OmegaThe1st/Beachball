@@ -5,13 +5,14 @@ import { SET, SET_POSITIONS, SET_TEMPOS, TOUCH_LOCKOUT_SECONDS } from './actionC
 import { secondsToFallTo } from './ballPrediction';
 import { followCurve } from './curve';
 import { velocityToArrive } from './launchSolver';
-import { ContactEvent, ContactVerdict, PlayerState, SetAction, SetChoice, canTouch, forwardOf, sideSign } from './playerState';
+import { ContactEvent, ContactVerdict, PlayerState, SetAction, SetChoice, canTouch, dutyOf, forwardOf, sideSign } from './playerState';
 
 const { lerp, clamp } = THREE.MathUtils;
 
 /**
  * Lets the setter choose position and tempo from the moment a teammate's pass goes up until the ball
- * leaves the hands. Every pass starts again from left and slow.
+ * leaves the hands. Every pass starts again from left and slow. A spiker standing in for the setter
+ * has no choice: theirs is always the basic set.
  */
 export function updateSetChoice(player: PlayerState, ball: BallState): void {
   const pass = ball.lastTouch;
@@ -20,9 +21,13 @@ export function updateSetChoice(player: PlayerState, ball: BallState): void {
     return;
   }
   if (player.setChoice?.pass !== pass) {
-    player.setChoice = { pass, position: SET_POSITIONS[0], tempo: SET_TEMPOS[0] };
+    player.setChoice =
+      player.role === 'setter'
+        ? { pass, position: SET_POSITIONS[0], tempo: SET_TEMPOS[0], isFixed: false }
+        : { pass, ...SET.basic, isFixed: true };
   }
   const choice = player.setChoice;
+  if (choice.isFixed) return;
 
   while (player.commands.take('cyclePosition') !== null) choice.position = nextOf(SET_POSITIONS, choice.position);
   while (player.commands.take('cycleTempo') !== null) choice.tempo = nextOf(SET_TEMPOS, choice.tempo);
@@ -83,7 +88,7 @@ export function updateSet(player: PlayerState, ball: BallState, deltaSeconds: nu
 function isSettable(player: PlayerState, ball: BallState): boolean {
   const { lastTouch } = ball;
   return (
-    player.role === 'setter' &&
+    dutyOf(player, ball) === 'setter' &&
     ball.landing === null &&
     lastTouch?.kind === 'receive' &&
     lastTouch.half === player.half &&

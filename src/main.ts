@@ -6,7 +6,8 @@ import { createCourt } from './world/court';
 import { PlayerVisual } from './entities/player';
 import { KeyboardInput } from './input/keyboard';
 import { HumanController } from './input/humanController';
-import { RECEIVE, SET } from './gameplay/actionConfig';
+import { CpuController } from './input/cpuController';
+import { CPU } from './gameplay/actionConfig';
 import { updatePlayerActions } from './gameplay/playerActions';
 import { ContactEvent, PlayerState, createPlayerState } from './gameplay/playerState';
 import { updatePlayerMovement } from './systems/playerMovement';
@@ -22,7 +23,7 @@ import { installBallDebug } from './debug/ballDebug';
 import { installPlayerDebug } from './debug/playerDebug';
 import { installSpikeDebug } from './debug/spikeDebug';
 import { installViewDebug } from './debug/viewDebug';
-import { AI_START_Z, BALL_RADIUS, COLORS, HUMAN_START_Z } from './world/constants';
+import { AI_START_Z, BALL_RADIUS, COLORS } from './world/constants';
 
 const container = document.getElementById('app');
 if (!container) throw new Error('Missing #app element in index.html');
@@ -36,17 +37,15 @@ scene.add(createCourt());
 
 // Players: the state (the "passport") is what the game uses, the visual (the "photo") only draws it.
 // Nobody gives the opponent commands yet, so it stands still and watches the ball.
-const human = createPlayerState('human', 'setter', 0, HUMAN_START_Z);
-// The teammate stands where passes to the setter come down. It has no controller yet: it sets when the
-// human is the spiker (a set needs no key) and is hidden otherwise (see debug/spikeDebug.ts).
-const teammate = createPlayerState('human', 'spiker', 0, RECEIVE.target.netDistance + SET.hands.forward);
+const { setter: setterHome, spiker: spikerHome } = CPU.home;
+const human = createPlayerState('human', 'setter', setterHome.x, setterHome.netDistance);
+const teammate = createPlayerState('human', 'spiker', spikerHome.x, spikerHome.netDistance);
 human.teammate = teammate;
 teammate.teammate = human;
-const teammateVisual = new PlayerVisual(COLORS.human);
 const opponent = createPlayerState('ai', 'spiker', 0, AI_START_Z);
 const players = [
   { state: human, visual: new PlayerVisual(COLORS.human) },
-  { state: teammate, visual: teammateVisual },
+  { state: teammate, visual: new PlayerVisual(COLORS.teammate) },
   { state: opponent, visual: new PlayerVisual(COLORS.ai) },
 ];
 for (const { visual } of players) scene.add(visual.object);
@@ -81,11 +80,12 @@ function showContact(player: PlayerState, contact: ContactEvent): void {
 }
 
 const input = new KeyboardInput();
-const humanController = new HumanController(human, input);
+const humanController = new HumanController(human, input, ballState);
+const cpuController = new CpuController(teammate, ballState);
 
 installBallDebug(ballState, clock); // temporary test controls
-installPlayerDebug(human, clock); // temporary readout
-installSpikeDebug(human, teammate, teammateVisual.object, ballState); // temporary practice setter
+installPlayerDebug(human, clock, ballState); // temporary readout
+installSpikeDebug(human, teammate, cpuController, ballState); // temporary choice of practice sets
 const viewDebug = installViewDebug(gameCamera.camera); // temporary camera comparison
 
 // Resize: update the renderer and the camera's shape so nothing stretches.
@@ -105,6 +105,7 @@ startGameLoop(
     // Order matters: controllers write commands, then players act on them, then the ball moves,
     // and the visuals copy the result.
     humanController.update();
+    cpuController.update();
     let isSpiked = false;
     for (const { state } of players) {
       const contact = updatePlayerActions(state, ballState, deltaSeconds);

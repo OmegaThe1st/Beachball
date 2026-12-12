@@ -23,6 +23,7 @@ export interface SetChoice {
   pass: BallTouch; // the touch this choice belongs to
   position: SetPosition;
   tempo: SetTempo;
+  isFixed: boolean; // a basic set, made by a spiker standing in for the setter. Nothing to choose
 }
 
 /** A moment of the approach the body passes through. `at` is in seconds since the approach began. */
@@ -144,15 +145,32 @@ export function setRole(player: PlayerState, role: PlayerRole): void {
   player.commands.clearQueue();
 }
 
+/**
+ * What the player has to do right now. Normally that is their role, but when the setter takes the first
+ * ball the two swap: the spiker makes a basic set and the setter attacks it. The swap follows from who
+ * touched the ball last, so it ends by itself with the attack or the next ball.
+ */
+export function dutyOf(player: PlayerState, ball: BallState): PlayerRole {
+  const { role, teammate } = player;
+  const touch = ball.lastTouch;
+  if (touch === null || touch.by === null || teammate === null) return role;
+  const [setter, spiker] = role === 'setter' ? [player, teammate] : [teammate, player];
+  const isSwapped =
+    (touch.kind === 'receive' && touch.by === setter) || (touch.kind === 'set' && touch.by === spiker);
+  if (!isSwapped) return role;
+  return role === 'setter' ? 'spiker' : 'setter';
+}
+
 /** +1 for the human's half (+Z), -1 for the AI's half (-Z). */
 export function sideSign(half: CourtHalf): 1 | -1 {
   return half === 'human' ? 1 : -1;
 }
 
-/** The ball is live, on the player's own side, and they did not just touch it. */
+/** The ball is live, on the player's own side, and someone else touched it last: nobody plays it twice in a row. */
 export function canTouch(player: PlayerState, ball: BallState): boolean {
   const isOnOwnSide = ball.position.z * sideSign(player.half) > 0;
-  return isOnOwnSide && ball.landing === null && ball.phase !== 'guided' && player.touchLockout <= 0;
+  const isLive = ball.landing === null && ball.phase !== 'guided';
+  return isOnOwnSide && isLive && ball.lastTouch?.by !== player && player.touchLockout <= 0;
 }
 
 /** The yaw that faces straight at the net. */

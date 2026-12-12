@@ -43,8 +43,7 @@ export const PLAYER_MAX_LEAN = 0.3;                // radians
 export const PLAYER_LEAN_STIFFNESS = 16;           // how fast the body catches up; lower feels heavier
 export const PLAYER_LEAN_DAMPING = 1;              // 1 = settles in one motion; below 1 sways past first
 
-// Starting spots: the human is on the +Z half, the AI on the -Z half.
-export const HUMAN_START_Z = 4;
+// Where the opponent starts. The human's team starts at CPU.home (gameplay/actionConfig.ts).
 export const AI_START_Z = -4;
 
 // The net's collision rectangle spans from post to post (the posts stand at +/- this X).
@@ -91,6 +90,7 @@ export const COLORS = {
   netTape: 0xffffff,
   post: 0x444444,
   human: { jersey: 0x2f7fff, shorts: 0x1d2b4a, skin: 0xc98a5e, hair: 0x2b1d14 },
+  teammate: { jersey: 0x2f7fff, shorts: 0xf2f2f2, skin: 0xe0ac84, hair: 0xc9963f },
   ai: { jersey: 0xe5484d, shorts: 0x3a1d24, skin: 0x8d5a3b, hair: 0x17110d },
   ballWhite: 0xfafafa,
   ballYellow: 0xffd23f,

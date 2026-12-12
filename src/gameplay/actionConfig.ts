@@ -69,6 +69,7 @@ export const SET = {
   target: { x: { left: -3, middle: 0, right: 3 }, height: 3, netDistance: 1 },
   drift: 1.8,           // how strongly a poor set goes off toward the side the setter reached to
   minNetDistance: 0.5,
+  basic: { position: 'middle', tempo: 'slow' }, // what a spiker sets when the setter took the first ball
   spin: 3,              // radians per second, visual only
 } as const;
 
@@ -123,4 +124,25 @@ export const SPIKE = {
   lateDrop: 5,         // the worst late press sends the ball down this much faster (m/s), into the net
   deflection: 3,       // how strongly an off-center ball glances off sideways
   topspin: 25,         // radians per second, visual only
+} as const;
+
+/** The CPU teammate. It presses the same commands as a person, so these only decide when and where. */
+export const CPU = {
+  // Where it waits between balls. x is to the right, facing the net. The human starts there too.
+  home: {
+    setter: { x: 1, netDistance: 2.4 },
+    spiker: { x: 0, netDistance: 5 },
+  },
+  arriveRate: 5,        // per second. Starts braking at top speed / this, in meters
+  closeEnough: 0.06,    // stops this close to where it wants to be
+  minIncomingSpeed: 0.2, // toward its baseline. Balls that only drop or leave are not for receiving
+
+  // Who takes the first ball: the spiker, unless the setter got there first. A CPU setter only helps
+  // out when the spiker cannot make it any more.
+  claimRadius: 0.6,
+  lungeReach: 0.6,      // counts as being there from this far away
+
+  // Seconds before the ball's arrival it aims to press, and how far off it can be either way.
+  receiveLead: { aim: 0.09, error: 0.1 }, // a late press would let the ball drop
+  swingError: 0.07,     // around the middle of the tempo's perfect window
 } as const;

@@ -1,30 +1,28 @@
-// TEMPORARY tools for practising the spike approach: a setter who stands still and sets every good pass.
+// TEMPORARY tools for practising the spike: choose what the CPU setter sets, and read how the last jump went.
 // To remove them later: delete this file and its lines in main.ts.
 
-import * as THREE from 'three';
 import { SET, SET_POSITIONS, SET_TEMPOS } from '../gameplay/actionConfig';
 import { secondsToFallTo } from '../gameplay/ballPrediction';
 import { PlayerState } from '../gameplay/playerState';
 import { SECONDS_TO_PEAK, secondsSinceTakeoff } from '../gameplay/spike';
+import { CpuController } from '../input/cpuController';
 import { BallState } from '../physics/ballState';
 
-/** The teammate only shows up while the human is the spiker. N and M choose what they set. */
+/** N and M fix what the CPU setter sets, or leave it to them. The panel only shows while they are the setter. */
 export function installSpikeDebug(
   player: PlayerState,
   teammate: PlayerState,
-  teammateObject: THREE.Object3D,
+  cpu: CpuController,
   ball: BallState,
 ): void {
-  let position = 0;
-  let tempo = 0;
   let jumpText = '-';
   let swingText = '-';
   let isMeasured = true;
 
   window.addEventListener('keydown', (event) => {
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.code === 'KeyN') position = (position + 1) % SET_POSITIONS.length;
-    if (event.code === 'KeyM') tempo = (tempo + 1) % SET_TEMPOS.length;
+    if (event.code === 'KeyN') cpu.setPosition = nextOrAny(SET_POSITIONS, cpu.setPosition);
+    if (event.code === 'KeyM') cpu.setTempo = nextOrAny(SET_TEMPOS, cpu.setTempo);
   });
 
   const overlay = document.createElement('pre');
@@ -45,14 +43,7 @@ export function installSpikeDebug(
   };
 
   const refresh = (): void => {
-    const isActive = teammate.role === 'setter';
-    teammateObject.visible = isActive;
-    overlay.style.opacity = isActive ? '1' : '0';
-
-    // The teammate chooses with the same commands a person would use, one press per frame.
-    const { setChoice } = teammate;
-    if (setChoice && setChoice.position !== SET_POSITIONS[position]) teammate.commands.press('cyclePosition');
-    if (setChoice && setChoice.tempo !== SET_TEMPOS[tempo]) teammate.commands.press('cycleTempo');
+    overlay.style.opacity = teammate.role === 'setter' ? '1' : '0';
 
     if (player.action.kind === 'spike') {
       const { swing } = player.action;
@@ -69,11 +60,16 @@ export function installSpikeDebug(
     overlay.textContent =
       'SPIKE DEBUG (temporary)\n' +
       'V     Pass to the setter\n' +
-      `N     Set position: ${SET_POSITIONS[position]}\n` +
-      `M     Set tempo:    ${SET_TEMPOS[tempo]}\n` +
+      `N     Set position: ${cpu.setPosition ?? 'any'}\n` +
+      `M     Set tempo:    ${cpu.setTempo ?? 'any'}\n` +
       `last jump:  ${jumpText}\n` +
       `last swing: ${swingText}`;
     requestAnimationFrame(refresh);
   };
   requestAnimationFrame(refresh);
+}
+
+/** Goes through the options one by one, then back to null, which means any. */
+function nextOrAny<T>(options: readonly T[], current: T | null): T | null {
+  return current === null ? options[0] : (options[options.indexOf(current) + 1] ?? null);
 }

@@ -1,8 +1,12 @@
 import { ActionCommand } from '../gameplay/commands';
-import { PlayerRole, PlayerState } from '../gameplay/playerState';
+import { PlayerRole, PlayerState, dutyOf } from '../gameplay/playerState';
+import { BallState } from '../physics/ballState';
 import { KeyboardInput } from './keyboard';
 
-/** Which key gives which command. The same key can mean different things to a setter and a spiker. */
+/**
+ * Which key gives which command. The same key can mean different things to a setter and a spiker, and
+ * follows the player's duty: a setter who took the first ball attacks with the spiker's keys.
+ */
 const KEY_BINDINGS: Record<PlayerRole, Record<string, ActionCommand>> = {
   setter: { Space: 'receive', KeyJ: 'cyclePosition', KeyK: 'cycleTempo' },
   spiker: { Space: 'receive', KeyJ: 'spike' },
@@ -13,6 +17,7 @@ export class HumanController {
   constructor(
     private readonly player: PlayerState,
     private readonly input: KeyboardInput,
+    private readonly ball: BallState,
   ) {}
 
   update(): void {
@@ -26,7 +31,7 @@ export class HumanController {
 
     if (input.hasLostFocus()) commands.clearQueue();
 
-    for (const [code, command] of Object.entries(KEY_BINDINGS[player.role])) {
+    for (const [code, command] of Object.entries(KEY_BINDINGS[dutyOf(player, this.ball)])) {
       if (input.justPressed(code)) commands.press(command);
     }
   }

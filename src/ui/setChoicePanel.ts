@@ -5,7 +5,7 @@ const LINGER_SECONDS = 0.5; // stays this long after the ball left the hands, sh
 
 /**
  * Shows the setter's current choice while a pass is in the air. It says what, never when.
- * A spiker sees their teammate's choice, without the keys.
+ * A spiker sees their teammate's choice, without the keys, and so does whoever makes a basic set.
  */
 export class SetChoicePanel {
   private readonly element = document.createElement('div');
@@ -26,7 +26,7 @@ export class SetChoicePanel {
     this.sinceChoice = setChoice ? 0 : this.sinceChoice + deltaSeconds;
     this.element.style.opacity = this.sinceChoice < LINGER_SECONDS ? '1' : '0';
     if (!setChoice) return;
-    for (const key of this.keys) key.style.opacity = player.setChoice ? '1' : '0';
+    for (const key of this.keys) key.style.opacity = player.setChoice?.isFixed === false ? '1' : '0';
     highlight(this.positions, SET_POSITIONS.indexOf(setChoice.position));
     highlight(this.tempos, SET_TEMPOS.indexOf(setChoice.tempo));
   }
