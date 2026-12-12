@@ -42,6 +42,7 @@ export interface PlayerState {
   jumpVelocity: number;
   isAirborne: boolean;
   spikeAim: number;           // sideways shift of the spike target while airborne
+  setZone: number | null;     // selected set target zone (1-6), or null = face the ball and set that way
   contactLockout: number;     // seconds until this player may touch the ball again
   lastContact: ContactRecord | null;
   feedback: PlayerFeedback | null;
@@ -58,6 +59,7 @@ export function createPlayerState(mesh: THREE.Object3D, half: CourtHalf): Player
     jumpVelocity: 0,
     isAirborne: false,
     spikeAim: 0,
+    setZone: null,
     contactLockout: 0,
     lastContact: null,
     feedback: null,

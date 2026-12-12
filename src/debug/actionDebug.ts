@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { ActionSystem } from '../gameplay/actionSystem';
 import { REACH } from '../gameplay/actionConfig';
 import { getContactPoint } from '../gameplay/contact';
+import { ZONE_NAMES, getZoneTarget } from '../gameplay/setZones';
 
 const GIZMOS = [
   { name: 'dig', color: 0x00e5ff, reach: REACH.dig },
@@ -32,6 +33,16 @@ export function installActionDebug(scene: THREE.Scene, actions: ActionSystem): v
   });
   scene.add(gizmoGroup);
 
+  // A flat ring on the sand showing the center of the selected set zone.
+  const zoneMarker = new THREE.Mesh(
+    new THREE.RingGeometry(0.45, 0.6, 28),
+    new THREE.MeshBasicMaterial({ color: 0xffe14d, side: THREE.DoubleSide }),
+  );
+  zoneMarker.rotation.x = -Math.PI / 2;
+  zoneMarker.position.y = 0.04;
+  zoneMarker.visible = false;
+  scene.add(zoneMarker);
+
   window.addEventListener('keydown', (event) => {
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.code === 'KeyG') gizmoGroup.visible = !gizmoGroup.visible;
@@ -46,7 +57,9 @@ export function installActionDebug(scene: THREE.Scene, actions: ActionSystem): v
 
   const helpText = [
     'ACTION DEBUG (temporary)',
-    'K  hold, release: set',
+    'K  hold, release: set (toward the chosen zone)',
+    '1-6  set zone on the opponent court: 4 3 2 / 5 6 1',
+    '0  clear zone (face the ball again)',
     'J  hold, release: jump (spike meter starts)',
     '   then J again: spike (A/D aim)',
     'Space  dig (hold A/D at contact to nudge)',
@@ -63,6 +76,14 @@ export function installActionDebug(scene: THREE.Scene, actions: ActionSystem): v
       gizmoMeshes[index].inner.position.copy(point);
     });
 
+    const zone = player.setZone;
+    if (zone !== null) {
+      const target = getZoneTarget(zone, player.half);
+      zoneMarker.position.set(target.x, 0.04, target.z);
+    }
+    zoneMarker.visible = zone !== null;
+    const zoneText = zone !== null ? `${zone} (${ZONE_NAMES[zone]})` : 'none (facing the ball)';
+
     const contact = player.lastContact;
     const contactText = contact
       ? `${contact.action}, quality ${contact.quality.toFixed(2)}, dist ${contact.distance.toFixed(2)} m, ball ${contact.ballSpeed.toFixed(1)} m/s`
@@ -71,6 +92,7 @@ export function installActionDebug(scene: THREE.Scene, actions: ActionSystem): v
       helpText +
       `action: ${player.action.kind}\n` +
       `facing: ${((player.yaw * 180) / Math.PI).toFixed(0)} deg   jump: ${player.jumpHeight.toFixed(2)} m${player.isAirborne ? ' (air)' : ''}\n` +
+      `set zone: ${zoneText}\n` +
       `spike aim: ${player.spikeAim.toFixed(2)} m\n` +
       `touch lockout: ${player.contactLockout.toFixed(2)} s\n` +
       `last contact: ${contactText}`;

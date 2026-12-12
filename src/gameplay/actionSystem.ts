@@ -2,13 +2,14 @@ import * as THREE from 'three';
 import { KeyboardInput } from '../input/keyboard';
 import { BallState } from '../physics/ballState';
 import { PLAYER_HEIGHT, PLAYER_JUMP_GRAVITY } from '../world/constants';
-import { FACING, JUMP, SERVE, SET, SPIKE, SWING } from './actionConfig';
+import { FACING, JUMP, SERVE, SET, SET_ZONE_CLEAR_KEY, SET_ZONE_KEYS, SPIKE, SWING } from './actionConfig';
 import { ActionContext } from './actions/actionContext';
 import { digAction } from './actions/digAction';
 import { beginServe, serveAction } from './actions/serveAction';
 import { setAction } from './actions/setAction';
 import { spikeAction } from './actions/spikeAction';
 import { PlayerState, startRecovery } from './playerState';
+import { getZoneTarget } from './setZones';
 import { MeterDisplay } from './timing';
 
 const METER_LIFT = 0.25;       // meter floats this far above the head...
@@ -50,6 +51,8 @@ export class ActionSystem {
       player.feedback.remaining -= dt;
       if (player.feedback.remaining <= 0) player.feedback = null;
     }
+
+    this.updateZoneSelection();
 
     const landed = this.updateJump(dt);
     if (landed && player.action.kind.startsWith('spike')) {
@@ -142,7 +145,25 @@ export class ActionSystem {
     return false;
   }
 
-  /** While grounded, turn toward the ball at a limited turn rate (shortest way around). */
+  /**
+   * Keys 1-6 pick a set target zone, 0 clears it. Ignored while serving (the serve controls facing)
+   * and while Shift is held (Shift+1-9 are the debug ball presets).
+   */
+  private updateZoneSelection(): void {
+    const { player, input } = this.ctx;
+    const serving = player.action.kind === 'serveReady' || player.action.kind === 'serveTiming';
+    if (serving || input.isPressed('ShiftLeft') || input.isPressed('ShiftRight')) return;
+
+    for (const [code, zone] of Object.entries(SET_ZONE_KEYS)) {
+      if (input.justPressed(code)) player.setZone = zone;
+    }
+    if (input.justPressed(SET_ZONE_CLEAR_KEY)) player.setZone = null;
+  }
+
+  /**
+   * While grounded, turn at a limited turn rate (the short way around) toward the selected set zone,
+   * or toward the ball if no zone is selected. A selected zone stays in force until another is chosen.
+   */
   private updateFacing(dt: number): void {
     const { player, ball } = this.ctx;
     if (player.isAirborne) return; // frozen in the air so it cannot fight the spike aim
@@ -150,9 +171,11 @@ export class ActionSystem {
     const kind = player.action.kind;
     if (kind === 'serveReady' || kind === 'serveTiming') return; // the serve controls facing
 
-    const dx = ball.position.x - player.mesh.position.x;
-    const dz = ball.position.z - player.mesh.position.z;
-    if (dx * dx + dz * dz < 0.01) return; // ball is practically on top of the player
+    // What to face: the selected zone's center, measured from where the player stands now, or the ball.
+    const focus = player.setZone !== null ? getZoneTarget(player.setZone, player.half) : ball.position;
+    const dx = focus.x - player.mesh.position.x;
+    const dz = focus.z - player.mesh.position.z;
+    if (dx * dx + dz * dz < 0.01) return; // the target is practically on top of the player
 
     // forward = (-sin yaw, -cos yaw), so the yaw that points at (dx, dz) is atan2(-dx, -dz).
     const targetYaw = Math.atan2(-dx, -dz);

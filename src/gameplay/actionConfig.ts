@@ -12,6 +12,18 @@ export const INPUT_KEYS = {
   right: 'KeyD',
 } as const;
 
+// Set target zones (see gameplay/setZones.ts): keys 1-6 pick a zone on the opponent's court,
+// 0 clears the choice (the player goes back to facing the ball).
+export const SET_ZONE_KEYS: Record<string, number> = {
+  Digit1: 1,
+  Digit2: 2,
+  Digit3: 3,
+  Digit4: 4,
+  Digit5: 5,
+  Digit6: 6,
+};
+export const SET_ZONE_CLEAR_KEY = 'Digit0';
+
 // ---------------------------------------------------------------------------
 // Contact reach. Each action has an "ideal contact point" in front of the player. The ball
 // can be played if it is within `maxReach` of that point, and the closer, the better the contact.

@@ -3,6 +3,7 @@ import { INPUT_KEYS, REACH, SET } from '../actionConfig';
 import { ContactCheck, applyContact, evaluateContact } from '../contact';
 import { degToRad, spinAlong, velocityToLand } from '../launchSolver';
 import { forwardOf, showFeedback, startRecovery } from '../playerState';
+import { directionToZone } from '../setZones';
 import { rateMeter, ratingLabel } from '../timing';
 import { ActionContext } from './actionContext';
 
@@ -70,7 +71,9 @@ function rangeForPower(power: number): number {
 
 function launchSet(ctx: ActionContext, power: number, check: ContactCheck): void {
   const { player, ball } = ctx;
-  const facing = forwardOf(player.yaw);
+  // With a zone selected the set goes toward that zone, measured from the player's position (not
+  // whatever the player happens to be facing right now). With none selected it goes the way the player faces.
+  const facing = player.setZone !== null ? directionToZone(player, player.setZone) : forwardOf(player.yaw);
   const range = rangeForPower(power);
 
   // Contact off-center from the ideal point bends the set the way the ball was offset.

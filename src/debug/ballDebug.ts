@@ -121,7 +121,8 @@ export function installBallDebug(state: BallState, player?: PlayerState): BallDe
     } else if (event.code === 'KeyT') {
       isSlowMotion = !isSlowMotion;
     } else {
-      const preset = PRESETS.find((candidate) => candidate.key === event.code);
+      // The number keys are for choosing a set zone in the game, so these presets need Shift held.
+      const preset = event.shiftKey ? PRESETS.find((candidate) => candidate.key === event.code) : undefined;
       if (preset) launchFrom(preset.from, preset.velocity, preset.spin);
     }
   });
@@ -142,7 +143,7 @@ export function installBallDebug(state: BallState, player?: PlayerState): BallDe
 
   const helpText = [
     'BALL DEBUG (temporary)',
-    ...PRESETS.map((preset) => `${preset.key.replace('Digit', '')}  ${preset.label}`),
+    ...PRESETS.map((preset) => `Shift+${preset.key.replace('Digit', '')}  ${preset.label}`),
     ...receivePresets.map((preset) => `${preset.key.replace('Key', '')}  ${preset.label}`),
     'R  Reset to launch point',
     'T  Toggle slow motion',
