@@ -237,13 +237,17 @@ function hit(player: PlayerState, tempo: SetTempo, swing: Swing, ball: BallState
   // and everything that costs quality costs speed.
   const sign = sideSign(player.half);
   const from = ball.position;
+  const aim = aimOf(player);
+  const depth = aim === 0 ? SPIKE.depth : SPIKE.angled.depth;
   const to: Point3 = {
-    x: from.x + swing.offset.x * SPIKE.deflection * (1 - alignment),
+    x: (aim === 0 ? from.x : aim * SPIKE.angled.x) + swing.offset.x * SPIKE.deflection * (1 - alignment),
     y: ball.radius,
-    z: -sign * (SPIKE.depth + SPIKE.earlyOvershoot * early),
+    z: -sign * (depth + SPIKE.earlyOvershoot * early),
   };
+  // The same speed whichever way it goes, so a longer way takes longer.
+  const way = Math.hypot(to.x - from.x, to.z - from.z) / (SPIKE.depth + SET.target.netDistance);
   const seconds = Math.max(
-    lerp(SPIKE.shotSeconds.worst, SPIKE.shotSeconds.best, quality),
+    way * lerp(SPIKE.shotSeconds.worst, SPIKE.shotSeconds.best, quality),
     secondsToClear(from, to, NET_HEIGHT + ball.radius + SPIKE.netClearance),
   );
   const velocity = velocityToArrive(from, to, seconds);
@@ -268,6 +272,15 @@ function hit(player: PlayerState, tempo: SetTempo, swing: Swing, ball: BallState
   };
   player.lastContact = event;
   return event;
+}
+
+/**
+ * Where the shot goes: toward the sideline at -x, straight, or toward the one at +x. Read at the moment of
+ * contact, from the direction being held: a spiker in the air has no other use for it.
+ */
+function aimOf({ commands }: PlayerState): -1 | 0 | 1 {
+  if (Math.abs(commands.moveX) < 0.5) return 0;
+  return commands.moveX > 0 ? 1 : -1;
 }
 
 function rateAlignment(distance: number): number {

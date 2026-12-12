@@ -26,7 +26,7 @@ export function installPlayerDebug(player: PlayerState, clock: GameClock, ball: 
 
   const KEYS = {
     setter: 'Space receive, J position, K tempo',
-    spiker: 'Space receive, J approach, J hit',
+    spiker: 'Space receive, J approach, J hit (+ A/D to aim)',
   };
 
   let lastBlock: BlockAction | null = null;

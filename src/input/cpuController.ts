@@ -10,7 +10,7 @@ import { PLAYER_MAX_SPEED, SPIKE_LINE_DISTANCE } from '../world/constants';
 /**
  * A simple CPU player, for either team. Like the keyboard, it only writes commands: where to go and what to press.
  * It decides anew every frame from what is happening on the court, so there is no plan to go stale.
- * The only things it remembers are its random picks: the set for this pass and the spot for this serve.
+ * The only things it remembers are its random picks: the set for this pass, the spot for this serve and the aim of this spike.
  */
 export class CpuController {
   /** What to set, or null to pick something new for every pass. */
@@ -21,6 +21,7 @@ export class CpuController {
 
   private planned: { pass: BallTouch; position: SetPosition; tempo: SetTempo } | null = null;
   private serving: { action: ServeAction; x: number; wait: number } | null = null;
+  private aim = 0; // of the swing under way: -1, 0 or 1 in world x
   private lastBlock: BallTouch | null = null; // the block being reacted to...
   private sinceBlock = 0;                     // ...and for how long
   // How far off the next presses will be, from -1 to 1. Drawn again after each press.
@@ -176,11 +177,16 @@ export class CpuController {
   /** The second press, in the air: hits when the ball is about to reach the hand. */
   private swing(action: SpikeAction): void {
     const { player, ball } = this;
+    if (action.swing !== null) player.commands.moveX = this.aim; // held until the hand meets the ball
     if (action.swing !== null || secondsSinceTakeoff(action) < 0 || ball.lastTouch?.kind !== 'set') return;
     const { perfectFrom, perfectTo } = SPIKE.timing[action.tempo];
     const lead = (perfectFrom + perfectTo) / 2 + CPU.swingError * this.swingError;
     if (predictBallPassing(player, action, ball).arrival > lead) return;
     player.commands.press('spike');
+    // From the side of the court, aiming at the near sideline is the same as hitting straight.
+    const across = -Math.sign(ball.position.x);
+    this.aim = pick(action.position === 'middle' ? [-1, 0, 1] : [0, across]);
+    player.commands.moveX = this.aim;
     this.swingError = randomError();
   }
 

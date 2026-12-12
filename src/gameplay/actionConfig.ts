@@ -116,9 +116,12 @@ export const SPIKE = {
   minSwingSeconds: 0.04,     // the arm needs this long, so a late press meets the ball lower
   whiffSwingSeconds: 0.12,
 
-  // The shot: straight ahead to a fixed depth.
+  // The shot: straight ahead, or angled toward a sideline by holding that direction at contact.
   depth: 6.3,
-  shotSeconds: { best: 0.36, worst: 0.75 }, // flight time to the sand. 0.36 is about 20 m/s
+  // Angled shots land here: this far from the middle of the court, and shorter, which makes the angle sharp
+  // enough to pass a blocker who lined up with the ball.
+  angled: { x: 3.4, depth: 4.3 },
+  shotSeconds: { best: 0.36, worst: 0.75 }, // flight time of a straight shot. 0.36 is about 20 m/s
   netClearance: 0.08,  // a low contact is hit slower, so it still clears the tape by this much
   earlyOvershoot: 2.4, // the worst early press floats this much deeper, which is out
   lateDrop: 5,         // the worst late press sends the ball down this much faster (m/s), into the net
@@ -185,8 +188,10 @@ export const BLOCK = {
   reachHeight: 2.05, // fingertips above the feet
   reachOver: 0.15,   // the ball's center is this far on the other side of the net
   fullCover: 0.3,    // fingertips this far above the bottom of the ball (its whole height) cover it fully
-  perfectRadius: 0.25, // sideways, between the ball and the middle of the body
-  maxReach: 0.65,
+  // Sideways, between the ball and the middle of the body. Narrow enough that a spike angled from the same
+  // spot (SPIKE.angled) gets past, so lining up with the spiker only takes away the straight shot.
+  perfectRadius: 0.2,
+  maxReach: 0.55,
 
   // Well covered and centered: straight down on the attacker's side.
   stuff: { depth: { best: 1.7, worst: 3.2 }, seconds: { best: 0.28, worst: 0.5 } },
