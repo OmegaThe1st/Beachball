@@ -1,33 +1,42 @@
 import * as THREE from 'three';
-import { CPU, RECEIVE, SET, SET_POSITIONS, SET_TEMPOS, SPIKE, SetPosition, SetTempo } from '../gameplay/actionConfig';
+import { CPU, RECEIVE, SERVE, SET, SET_POSITIONS, SET_TEMPOS, SPIKE, SetPosition, SetTempo } from '../gameplay/actionConfig';
 import { predictLanding, secondsToFallTo } from '../gameplay/ballPrediction';
-import { PlayerState, SetChoice, SpikeAction, dutyOf, sideSign } from '../gameplay/playerState';
+import { PlayerState, ServeAction, SetChoice, SpikeAction, dutyOf, sideSign } from '../gameplay/playerState';
 import { perfectSetSpot } from '../gameplay/set';
 import { SECONDS_TO_PEAK, availableSet, predictBallPassing, secondsSinceTakeoff, takeoffSpot } from '../gameplay/spike';
 import { BallState, BallTouch, isFootprintOverCourt } from '../physics/ballState';
 import { PLAYER_MAX_SPEED, SPIKE_LINE_DISTANCE } from '../world/constants';
 
 /**
- * A simple CPU teammate. Like the keyboard, it only writes commands: where to go and what to press.
+ * A simple CPU player, for either team. Like the keyboard, it only writes commands: where to go and what to press.
  * It decides anew every frame from what is happening on the court, so there is no plan to go stale.
+ * The only things it remembers are its random picks: the set for this pass and the spot for this serve.
  */
 export class CpuController {
   /** What to set, or null to pick something new for every pass. */
   setPosition: SetPosition | null = null;
   setTempo: SetTempo | null = null;
+  /** Where along the baseline to serve from, in world x, or null to pick a spot for every serve. */
+  serveX: number | null = null;
 
   private planned: { pass: BallTouch; position: SetPosition; tempo: SetTempo } | null = null;
+  private serving: { action: ServeAction; x: number; wait: number } | null = null;
   // How far off the next presses will be, from -1 to 1. Drawn again after each press.
   private receiveError = randomError();
   private swingError = randomError();
+  private serveError = randomError();
 
   constructor(
     private readonly player: PlayerState,
     private readonly ball: BallState,
   ) {}
 
-  update(): void {
+  update(deltaSeconds: number): void {
     const { player, ball } = this;
+    if (player.action.kind === 'serve') {
+      this.serve(player.action, deltaSeconds);
+      return;
+    }
     if (player.action.kind === 'spike') {
       this.goTo(player.position); // the jump moves the player, so this only stops the steering
       this.swing(player.action);
@@ -41,6 +50,31 @@ export class CpuController {
       else spot = this.attack();
     }
     this.goTo(spot ?? this.home());
+  }
+
+  /** Walks to a spot along the baseline, which is the aim, then tosses the ball and hits it. */
+  private serve(action: ServeAction, deltaSeconds: number): void {
+    const { player, ball } = this;
+    if (this.serving?.action !== action) {
+      this.serving = { action, x: this.serveX ?? CPU.serve.maxX * randomError(), wait: CPU.serve.holdSeconds };
+    }
+    const { serving } = this;
+    const spot = player.position.clone().setX(serving.x);
+    this.goTo(spot);
+
+    if (action.phase === 'hold') {
+      serving.wait -= deltaSeconds;
+      const isThere = player.position.distanceTo(spot) < CPU.closeEnough;
+      if (isThere && serving.wait <= 0) player.commands.press('serve');
+      return;
+    }
+    if (action.phase !== 'toss' || action.swing !== null) return;
+    const { perfectFrom, perfectTo } = SERVE.timing;
+    const lead = (perfectFrom + perfectTo) / 2 + CPU.serve.error * this.serveError;
+    const time = secondsToFallTo(ball, SERVE.contact.height);
+    if (time === null || time > lead) return;
+    player.commands.press('serve');
+    this.serveError = randomError();
   }
 
   /** Takes the other team's ball if it is this player's to take. */
@@ -79,7 +113,7 @@ export class CpuController {
   /** The spiker's, unless the setter got there first. A setter only helps when the spiker cannot make it. */
   private isMine(spot: THREE.Vector3, time: number): boolean {
     const { player } = this;
-    if (player.teammate === null) return true;
+    if (player.teammate === null) return false; // nobody to pass to
     const theirDistance = player.teammate.position.distanceTo(spot);
     if (player.role === 'setter') return !canArrive(theirDistance, time);
     return theirDistance >= CPU.claimRadius || theirDistance >= player.position.distanceTo(spot);

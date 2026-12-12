@@ -24,7 +24,7 @@ import { installBallDebug } from './debug/ballDebug';
 import { installPlayerDebug } from './debug/playerDebug';
 import { installSpikeDebug } from './debug/spikeDebug';
 import { installViewDebug } from './debug/viewDebug';
-import { AI_START_Z, BALL_RADIUS, COLORS } from './world/constants';
+import { BALL_RADIUS, COLORS } from './world/constants';
 
 const container = document.getElementById('app');
 if (!container) throw new Error('Missing #app element in index.html');
@@ -37,13 +37,13 @@ const clock = new GameClock();
 scene.add(createCourt());
 
 // Players: the state (the "passport") is what the game uses, the visual (the "photo") only draws it.
-// Nobody gives the opponent commands yet, so it stands still and watches the ball.
+// The opponent is alone for now, so it serves but leaves every other ball: it has nobody to pass to.
 const { setter: setterHome, spiker: spikerHome } = CPU.home;
 const human = createPlayerState('human', 'setter', setterHome.x, setterHome.netDistance);
 const teammate = createPlayerState('human', 'spiker', spikerHome.x, spikerHome.netDistance);
 human.teammate = teammate;
 teammate.teammate = human;
-const opponent = createPlayerState('ai', 'spiker', 0, AI_START_Z);
+const opponent = createPlayerState('ai', 'spiker', -spikerHome.x, -spikerHome.netDistance);
 const players = [
   { state: human, visual: new PlayerVisual(COLORS.human) },
   { state: teammate, visual: new PlayerVisual(COLORS.teammate) },
@@ -89,8 +89,9 @@ function showContact(player: PlayerState, contact: ContactEvent): void {
 const input = new KeyboardInput();
 const humanController = new HumanController(human, input, ballState);
 const cpuController = new CpuController(teammate, ballState);
+const opponentController = new CpuController(opponent, ballState);
 
-installBallDebug(ballState, clock); // temporary test controls
+installBallDebug(ballState, clock, opponent, opponentController); // temporary test controls
 installPlayerDebug(human, clock, ballState); // temporary readout
 installSpikeDebug(human, teammate, cpuController, ballState); // temporary choice of practice sets
 const viewDebug = installViewDebug(gameCamera.camera); // temporary camera comparison
@@ -112,7 +113,8 @@ startGameLoop(
     // Order matters: controllers write commands, then players act on them, then the ball moves,
     // and the visuals copy the result.
     humanController.update();
-    cpuController.update();
+    cpuController.update(deltaSeconds);
+    opponentController.update(deltaSeconds);
     let isHit = false;
     for (const { state } of players) {
       const contact = updatePlayerActions(state, ballState, deltaSeconds);

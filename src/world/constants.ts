@@ -43,9 +43,6 @@ export const PLAYER_MAX_LEAN = 0.3;                // radians
 export const PLAYER_LEAN_STIFFNESS = 16;           // how fast the body catches up; lower feels heavier
 export const PLAYER_LEAN_DAMPING = 1;              // 1 = settles in one motion; below 1 sways past first
 
-// Where the opponent starts. The human's team starts at CPU.home (gameplay/actionConfig.ts).
-export const AI_START_Z = -4;
-
 // The net's collision rectangle spans from post to post (the posts stand at +/- this X).
 export const NET_HALF_WIDTH = HALF_WIDTH + NET_POST_OFFSET; // 4.3
 

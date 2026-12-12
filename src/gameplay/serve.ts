@@ -18,9 +18,11 @@ export function startServe(player: PlayerState, ball: BallState): void {
   player.yaw = yawToNet(player.half);
   player.touchLockout = 0;
   player.commands.clearQueue();
-  player.action = { kind: 'serve', phase: 'hold', elapsed: 0, startZ: player.position.z, touch: null, swing: null };
   resetBall(ball, fromFeet(player, SERVE.hold));
   ball.phase = 'guided';
+  ball.lastTouch = { kind: 'serve', half: player.half, by: player };
+  const touch = ball.lastTouch;
+  player.action = { kind: 'serve', phase: 'hold', elapsed: 0, startZ: player.position.z, touch, swing: null };
 }
 
 /**
@@ -31,8 +33,8 @@ export function updateServe(player: PlayerState, ball: BallState, deltaSeconds: 
   const { action } = player;
   if (action.kind !== 'serve') return null;
 
-  // Something else took the ball away (a debug launch, for example).
-  if (action.phase === 'toss' ? ball.lastTouch !== action.touch : ball.phase !== 'guided') {
+  // Something else took the ball away (a debug launch or another server, for example).
+  if (ball.lastTouch !== action.touch) {
     player.action = { kind: 'free' };
     return null;
   }
@@ -76,11 +78,9 @@ function liftBall(player: PlayerState, action: ServeAction, ball: BallState, del
   }
   ball.position.set(release.x, release.y, release.z);
   launchBall(ball, toss);
-  ball.lastTouch = { kind: 'serve', half: player.half, by: player };
   action.phase = 'toss';
   action.elapsed = 0;
   action.startZ = player.position.z;
-  action.touch = ball.lastTouch;
 }
 
 function followToss(player: PlayerState, action: ServeAction, ball: BallState, deltaSeconds: number): ContactEvent | null {
@@ -97,7 +97,6 @@ function followToss(player: PlayerState, action: ServeAction, ball: BallState, d
       stepBall(ball, Math.max(untilContact, 0)); // bring the ball to the exact moment of contact
       swing.hasHit = true;
       contact = hit(player, swing, ball);
-      action.touch = ball.lastTouch;
     }
   }
 
@@ -144,25 +143,28 @@ function fallPast(ball: BallState, fall: number, untilContact: number): number {
   return Math.max(heightAt(fall) - heightAt(untilContact), 0);
 }
 
-/** A flat, spinless ball straight ahead. Early floats long, late goes into the net. */
+/** A flat, spinless ball straight ahead. Early grazes the top of the net, late goes into it. */
 function hit(player: PlayerState, swing: Swing, ball: BallState): ContactEvent {
   const { tooLate, perfectFrom, perfectTo, tooEarly } = SERVE.timing;
   const early = clamp((swing.lead - perfectTo) / (tooEarly - perfectTo), 0, 1);
   const late = clamp((perfectFrom - swing.lead) / (perfectFrom - tooLate), 0, 1);
   const quality = lerp(1, SERVE.qualityAtTimingEdge, Math.max(early, late));
 
+  const verdict = judge(quality, early > 0);
+  const isGraze = verdict === 'early';
+
   const sign = sideSign(player.half);
   const from = ball.position;
-  const to: Point3 = { x: from.x, y: ball.radius, z: -sign * (SERVE.depth + SERVE.earlyOvershoot * early) };
-  const seconds = Math.max(
-    lerp(SERVE.flightSeconds.worst, SERVE.flightSeconds.best, quality),
-    secondsToClear(from, to, NET_HEIGHT + ball.radius + SERVE.netClearance),
-  );
+  const to: Point3 = { x: from.x, y: ball.radius, z: -sign * (isGraze ? SERVE.graze.depth : SERVE.depth) };
+  const clearance = isGraze ? -SERVE.graze.overlap : SERVE.netClearance;
+  const flattest = secondsToClear(from, to, NET_HEIGHT + ball.radius + clearance);
+  // A graze is not slowed down for its poor quality, because a slower ball would arc over the net.
+  const usual = lerp(SERVE.flightSeconds.worst, SERVE.flightSeconds.best, quality);
+  const seconds = isGraze ? flattest : Math.max(usual, flattest);
   const velocity = velocityToArrive(from, to, seconds);
   velocity.y -= SERVE.lateDrop * late * late; // squared, so a slightly late hit still clears the tape
   launchBall(ball, velocity, { x: -sign * SERVE.spin, y: 0, z: 0 });
 
-  ball.lastTouch = { kind: 'serve', half: player.half, by: player };
   player.touchLockout = TOUCH_LOCKOUT_SECONDS;
   const event: ContactEvent = {
     kind: 'serve',
@@ -171,7 +173,7 @@ function hit(player: PlayerState, swing: Swing, ball: BallState): ContactEvent {
     positioning: 1,
     timing: quality,
     lead: swing.lead,
-    verdict: judge(quality, early > 0),
+    verdict,
   };
   player.lastContact = event;
   return event;

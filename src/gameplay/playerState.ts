@@ -73,9 +73,9 @@ export interface ServeAction {
   kind: 'serve';
   phase: 'hold' | 'lift' | 'toss';
   elapsed: number;
-  startZ: number;          // where the player stood at the toss, before the step in
-  touch: BallTouch | null; // the toss and then the hit, to notice when the ball is taken away
-  swing: Swing | null;     // null until the second press
+  startZ: number;      // where the player stood at the toss, before the step in
+  touch: BallTouch;    // one for the whole serve, to notice when the ball is taken away
+  swing: Swing | null; // null until the second press
 }
 
 /** What a player is doing. One thing at a time. */

@@ -154,12 +154,14 @@ export const SERVE = {
   depth: 6.4,
   flightSeconds: { best: 1, worst: 1.35 }, // to the sand. A poor contact is a slow, easy ball
   netClearance: 0.2,
-  earlyOvershoot: 3,  // the worst early press floats this much deeper, which is out
+  // A press that is called EARLY clips the tape: the ball crosses the net this many meters too low to
+  // clear it, aimed at this depth (which the tape then changes).
+  graze: { overlap: 0.06, depth: 3 },
   lateDrop: 4,        // the worst late press sends the ball down this much faster (m/s), into the net
   spin: 0.5,          // radians per second: a float hardly turns. Visual only
 } as const;
 
-/** The CPU teammate. It presses the same commands as a person, so these only decide when and where. */
+/** CPU players of either team. They press the same commands as a person, so these only decide when and where. */
 export const CPU = {
   // Where it waits between balls. x is to the right, facing the net. The human starts there too.
   home: {
@@ -178,4 +180,11 @@ export const CPU = {
   // Seconds before the ball's arrival it aims to press, and how far off it can be either way.
   receiveLead: { aim: 0.09, error: 0.1 }, // a late press would let the ball drop
   swingError: 0.07,     // around the middle of the tempo's perfect window
+
+  // The serve: walk to a spot along the baseline, then toss and hit.
+  serve: {
+    maxX: 2.8,          // a spot is picked up to this far from the middle
+    holdSeconds: 1,     // at least this long with the ball in hand, so everyone can get ready
+    error: 0.1,         // around the middle of the perfect window. About 1 in 12 goes into the net
+  },
 } as const;

@@ -5,6 +5,9 @@
 import { GameClock } from '../core/gameClock';
 import { RECEIVE } from '../gameplay/actionConfig';
 import { flightSeconds, velocityToArrive } from '../gameplay/launchSolver';
+import { PlayerState } from '../gameplay/playerState';
+import { startServe } from '../gameplay/serve';
+import { CpuController } from '../input/cpuController';
 import { BallState, Point3, launchBall, resetBall } from '../physics/ballState';
 
 // Preset speeds were tuned for GRAVITY = 14 and BALL_RADIUS = 0.15 (src/world/constants.ts). If you change either,
@@ -29,13 +32,14 @@ const PRESETS: DebugPreset[] = [
   { key: 'Digit6', label: 'Out of bounds (past sideline)', from: LAUNCH_POINT, velocity: { x: 4.5, y: 8, z: -3 }, spin: { x: 4, y: 6, z: -4 } },
 ];
 
-/** Repeatable balls from the opponent's side, for practising the receive. `to` is where they land. */
-const FEEDS = [
-  { key: 'Digit7', label: 'Easy ball to the middle', from: { x: 0, y: 2.6, z: -6 }, to: { x: 0, y: 0.15, z: 5 }, seconds: 1.5 },
-  { key: 'Digit8', label: 'Deep serve to the left', from: { x: -1, y: 2.6, z: -8 }, to: { x: -2.2, y: 0.15, z: 6 }, seconds: 1.4 },
-  { key: 'Digit9', label: 'Hard serve to the right', from: { x: 1, y: 2.6, z: -8 }, to: { x: 2, y: 0.15, z: 5.5 }, seconds: 1 },
+/** Serves by the red player, for practising the receive. `x` is where they serve from, so where the ball goes. */
+const RED_SERVES: { key: string; label: string; x: number | null }[] = [
+  { key: 'Digit7', label: 'Red serves to the left', x: -2.4 },
+  { key: 'Digit8', label: 'Red serves to the middle', x: 0 },
+  { key: 'Digit9', label: 'Red serves to the right', x: 2.4 },
+  { key: 'Digit0', label: 'Red serves anywhere', x: null },
 ];
-const FEED_SPIN: Point3 = { x: 6, y: 0, z: 0 };
+const PASS_SPIN: Point3 = { x: 6, y: 0, z: 0 };
 
 /** Where the pretend teammate stands when passing to the setter (keys V and B). */
 const PASS_FROM: Point3 = { x: 1.5, y: 0.8, z: 5.5 };
@@ -48,7 +52,12 @@ interface ConsoleApi {
   reset(from?: Vec3Tuple): void;
 }
 
-export function installBallDebug(state: BallState, clock: GameClock): void {
+export function installBallDebug(
+  state: BallState,
+  clock: GameClock,
+  opponent: PlayerState,
+  opponentController: CpuController,
+): void {
   const toPoint = (tuple: Vec3Tuple): Point3 => ({ x: tuple[0], y: tuple[1], z: tuple[2] });
 
   const launchFrom = (from: Point3, velocity: Point3, spin: Point3): void => {
@@ -57,7 +66,7 @@ export function installBallDebug(state: BallState, clock: GameClock): void {
   };
 
   const passToSetter = (to: Point3, apex: number): void => {
-    launchFrom(PASS_FROM, velocityToArrive(PASS_FROM, to, flightSeconds(PASS_FROM.y, apex, to.y)), FEED_SPIN);
+    launchFrom(PASS_FROM, velocityToArrive(PASS_FROM, to, flightSeconds(PASS_FROM.y, apex, to.y)), PASS_SPIN);
     state.lastTouch = { kind: 'receive', half: 'human', by: null };
   };
 
@@ -78,13 +87,10 @@ export function installBallDebug(state: BallState, clock: GameClock): void {
       const preset = PRESETS.find((candidate) => candidate.key === event.code);
       if (preset) launchFrom(preset.from, preset.velocity, preset.spin);
 
-      const feed = FEEDS.find((candidate) => candidate.key === event.code);
-      if (feed) launchFrom(feed.from, velocityToArrive(feed.from, feed.to, feed.seconds), FEED_SPIN);
-
-      if (event.code === 'Digit0') {
-        const from = { x: Math.random() * 4 - 2, y: 2.6, z: -8 };
-        const to = { x: Math.random() * 6 - 3, y: 0.15, z: 3.5 + Math.random() * 3.5 };
-        launchFrom(from, velocityToArrive(from, to, 1.1 + Math.random() * 0.7), FEED_SPIN);
+      const serve = RED_SERVES.find((candidate) => candidate.key === event.code);
+      if (serve) {
+        opponentController.serveX = serve.x;
+        startServe(opponent, state);
       }
     }
   });
@@ -107,8 +113,7 @@ export function installBallDebug(state: BallState, clock: GameClock): void {
   const helpText = [
     'BALL DEBUG (temporary)',
     ...PRESETS.map((preset) => `${preset.key.replace('Digit', '')}  ${preset.label}`),
-    ...FEEDS.map((feed) => `${feed.key.replace('Digit', '')}  ${feed.label}`),
-    '0  Random serve',
+    ...RED_SERVES.map((serve) => `${serve.key.replace('Digit', '')}  ${serve.label}`),
     'V  Teammate pass to the setter',
     'B  Teammate pass, off target',
     'R  Reset to launch point',
