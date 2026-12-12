@@ -21,6 +21,8 @@ export class CpuController {
 
   private planned: { pass: BallTouch; position: SetPosition; tempo: SetTempo } | null = null;
   private serving: { action: ServeAction; x: number; wait: number } | null = null;
+  private lastBlock: BallTouch | null = null; // the block being reacted to...
+  private sinceBlock = 0;                     // ...and for how long
   // How far off the next presses will be, from -1 to 1. Drawn again after each press.
   private receiveError = randomError();
   private swingError = randomError();
@@ -33,6 +35,10 @@ export class CpuController {
 
   update(deltaSeconds: number): void {
     const { player, ball } = this;
+    if (ball.lastTouch?.kind === 'block') {
+      this.sinceBlock = ball.lastTouch === this.lastBlock ? this.sinceBlock + deltaSeconds : 0;
+      this.lastBlock = ball.lastTouch;
+    }
     if (player.action.kind === 'serve') {
       this.serve(player.action, deltaSeconds);
       return;
@@ -45,7 +51,8 @@ export class CpuController {
 
     let spot: THREE.Vector3 | null = null;
     if (ball.landing === null) {
-      if (ball.lastTouch?.half !== player.half) spot = this.receive();
+      // A ball off the own block is received like any other: the block did not count as a touch.
+      if (ball.lastTouch?.half !== player.half || ball.lastTouch.kind === 'block') spot = this.receive();
       else if (dutyOf(player, ball) === 'setter') spot = this.set();
       else spot = this.attack();
     }
@@ -80,6 +87,7 @@ export class CpuController {
   /** Takes the other team's ball if it is this player's to take. */
   private receive(): THREE.Vector3 | null {
     const { player, ball } = this;
+    if (ball.lastTouch?.kind === 'block' && this.sinceBlock < CPU.blockReactionSeconds) return null;
     const time = secondsToFallTo(ball, RECEIVE.platform.height);
     if (time === null || time < RECEIVE.timing.tooLate || !this.isComing()) return null;
 

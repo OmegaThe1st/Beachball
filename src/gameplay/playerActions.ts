@@ -1,5 +1,6 @@
 import { BallState } from '../physics/ballState';
-import { RECEIVE, SERVE, SET } from './actionConfig';
+import { tryStartBlock, updateBlock } from './block';
+import { BLOCK, RECEIVE, SERVE, SET } from './actionConfig';
 import { ContactEvent, PlayerState } from './playerState';
 import { tryStartReceive, updateReceive } from './receive';
 import { updateServe } from './serve';
@@ -18,12 +19,14 @@ export function updatePlayerActions(player: PlayerState, ball: BallState, deltaS
     if (player.action.remaining <= 0) player.action = { kind: 'free' };
   }
   updateSetChoice(player, ball);
-  if (player.action.kind === 'free' && !tryStartSpike(player, ball) && !tryStartReceive(player)) {
-    tryStartSet(player, ball);
+  if (player.action.kind === 'free') {
+    const hasStarted = tryStartBlock(player, ball) || tryStartSpike(player, ball) || tryStartReceive(player);
+    if (!hasStarted) tryStartSet(player, ball);
   }
 
   const contact =
     updateServe(player, ball, deltaSeconds) ??
+    updateBlock(player, ball, deltaSeconds) ??
     updateSpike(player, ball, deltaSeconds) ??
     updateReceive(player, ball, deltaSeconds) ??
     updateSet(player, ball, deltaSeconds);
@@ -37,5 +40,6 @@ function movementScaleOf({ action }: PlayerState): number {
   if (action.kind === 'set') return SET.movementScale[action.phase];
   if (action.kind === 'spike') return 0; // it moves the player itself
   if (action.kind === 'serve') return action.phase === 'hold' ? SERVE.movementScale : 0;
+  if (action.kind === 'block') return action.phase === 'load' ? BLOCK.movementScale : 0;
   return RECEIVE.movementScale;
 }

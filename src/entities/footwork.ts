@@ -49,6 +49,9 @@ const SPIKE_AIR: readonly Keyframe<AirName>[] = [
 ];
 const LEAVE_SAND_SECONDS = 0.12; // the feet ease from where they took off into the poses above
 
+// The jump of a block: the legs hang down, knees a little bent in the middle, toes pointing.
+const BLOCK_AIR = { lift: 0.12, behind: 0.14, toeDown: 0.9, sideways: 0.17 };
+
 interface Step {
   from: THREE.Vector3;
   fromYaw: number;
@@ -92,6 +95,7 @@ export interface FootworkInput {
   crouch: number;   // 0 = normal stance, 1 = as wide and low as it gets
   stance: Stance;
   spike: SpikeFootwork | null;
+  blockJump: { progress: number; sinceTakeoff: number } | null; // progress 0 = takeoff, 1 = landing
 }
 
 /** How the feet stand: how far one is ahead of center and the other behind, and how long a step takes. */
@@ -120,6 +124,7 @@ export class Footwork {
   private isPlaced = false;
   private isSpiking = false; // in the approach or the jump of a spike
   private isInAir = false;
+  private isBlocking = false; // in the jump of a block
   private strides: [Stride[], Stride[]] = [[], []]; // per foot, in order
 
   update(input: FootworkInput, deltaSeconds: number): void {
@@ -127,6 +132,7 @@ export class Footwork {
       this.isPlaced = true;
       this.isRunning = false;
       this.isSpiking = false;
+      this.isBlocking = false;
       for (const index of [LEFT, RIGHT]) {
         this.feet[index] = createFoot();
         this.feet[index].yaw = standingYaw(index, input);
@@ -138,8 +144,13 @@ export class Footwork {
       this.spike(input, input.spike, deltaSeconds);
       return;
     }
-    if (this.isSpiking) {
+    if (input.blockJump) {
+      this.blockJump(input, input.blockJump);
+      return;
+    }
+    if (this.isSpiking || this.isBlocking) {
       this.isSpiking = false;
+      this.isBlocking = false;
       for (const foot of this.feet) foot.step = null;
       this.stopRunning(input); // landed: a foot that is not quite down yet steps down
     }
@@ -246,6 +257,26 @@ export class Footwork {
         foot.step = startFrom(foot, spike.takeoff);
       }
       placeStridingFoot(foot, foot.step, stride, time, input, spike.takeoff);
+    }
+  }
+
+  /** Straight up from wherever the feet stood, and back down into the usual stance. */
+  private blockJump(input: FootworkInput, { progress, sinceTakeoff }: NonNullable<FootworkInput['blockJump']>): void {
+    if (!this.isBlocking) {
+      this.isBlocking = true;
+      this.isRunning = false;
+      home.copy(input.position).setY(0);
+      for (const foot of this.feet) foot.step = startFrom(foot, home);
+    }
+    const bend = Math.sin(Math.PI * Math.min(progress, 1));
+    const eased = THREE.MathUtils.smoothstep(sinceTakeoff, 0, LEAVE_SAND_SECONDS);
+    for (const index of [LEFT, RIGHT]) {
+      const foot = this.feet[index];
+      const step = foot.step!;
+      bodyOffset(input.bodyYaw, SIDES[index] * BLOCK_AIR.sideways, ANKLE_HEIGHT + BLOCK_AIR.lift * bend, -BLOCK_AIR.behind * bend, home);
+      foot.world.lerpVectors(step.from, home, eased).add(input.position);
+      foot.yaw = step.fromYaw + wrapAngle(standingYaw(index, input) - step.fromYaw) * eased;
+      foot.toeDown = THREE.MathUtils.lerp(step.fromToeDown, BLOCK_AIR.toeDown * bend, eased);
     }
   }
 

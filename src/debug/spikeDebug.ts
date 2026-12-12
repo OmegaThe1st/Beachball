@@ -8,21 +8,25 @@ import { SECONDS_TO_PEAK, secondsSinceTakeoff } from '../gameplay/spike';
 import { CpuController } from '../input/cpuController';
 import { BallState } from '../physics/ballState';
 
-/** N and M fix what the CPU setter sets, or leave it to them. The panel only shows while they are the setter. */
+/** N and M fix what the CPU setters of both teams set, or leave it to them. */
 export function installSpikeDebug(
   player: PlayerState,
-  teammate: PlayerState,
-  cpu: CpuController,
+  setters: CpuController[],
   ball: BallState,
 ): void {
+  const [cpu] = setters;
   let jumpText = '-';
   let swingText = '-';
   let isMeasured = true;
 
   window.addEventListener('keydown', (event) => {
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.code === 'KeyN') cpu.setPosition = nextOrAny(SET_POSITIONS, cpu.setPosition);
-    if (event.code === 'KeyM') cpu.setTempo = nextOrAny(SET_TEMPOS, cpu.setTempo);
+    const position = event.code === 'KeyN' ? nextOrAny(SET_POSITIONS, cpu.setPosition) : cpu.setPosition;
+    const tempo = event.code === 'KeyM' ? nextOrAny(SET_TEMPOS, cpu.setTempo) : cpu.setTempo;
+    for (const setter of setters) {
+      setter.setPosition = position;
+      setter.setTempo = tempo;
+    }
   });
 
   const overlay = document.createElement('pre');
@@ -43,8 +47,6 @@ export function installSpikeDebug(
   };
 
   const refresh = (): void => {
-    overlay.style.opacity = teammate.role === 'setter' ? '1' : '0';
-
     if (player.action.kind === 'spike') {
       const { swing } = player.action;
       if (swing === null) swingText = '-';

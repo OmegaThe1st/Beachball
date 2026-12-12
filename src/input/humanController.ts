@@ -1,3 +1,4 @@
+import { isBlockTime } from '../gameplay/block';
 import { ActionCommand } from '../gameplay/commands';
 import { PlayerRole, PlayerState, dutyOf } from '../gameplay/playerState';
 import { BallState } from '../physics/ballState';
@@ -14,6 +15,10 @@ const KEY_BINDINGS: Record<PlayerRole, Record<string, ActionCommand>> = {
 
 /** With the ball in hand, the role does not matter. */
 const SERVE_BINDINGS: Record<string, ActionCommand> = { KeyJ: 'serve' };
+
+/** While the other team has the ball, for either role. Held to load the jump, let go to take off. */
+const BLOCK_KEY = 'KeyJ';
+const DEFENSE_BINDINGS: Record<string, ActionCommand> = { Space: 'receive', [BLOCK_KEY]: 'block' };
 
 /** Turns the keyboard into commands for one player. A CPU controller would write to the same commands. */
 export class HumanController {
@@ -32,11 +37,19 @@ export class HumanController {
     commands.moveX = held('KeyD') - held('KeyA');
     commands.moveZ = held('KeyS') - held('KeyW');
 
+    commands.isHoldingBlock = input.isPressed(BLOCK_KEY);
+
     if (input.hasLostFocus()) commands.clearQueue();
 
-    const bindings = player.action.kind === 'serve' ? SERVE_BINDINGS : KEY_BINDINGS[dutyOf(player, this.ball)];
-    for (const [code, command] of Object.entries(bindings)) {
+    for (const [code, command] of Object.entries(this.bindings())) {
       if (input.justPressed(code)) commands.press(command);
     }
+  }
+
+  private bindings(): Record<string, ActionCommand> {
+    const { player, ball } = this;
+    if (player.action.kind === 'serve') return SERVE_BINDINGS;
+    if (isBlockTime(player, ball)) return DEFENSE_BINDINGS;
+    return KEY_BINDINGS[dutyOf(player, ball)];
   }
 }

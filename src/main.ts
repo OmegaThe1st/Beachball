@@ -37,17 +37,20 @@ const clock = new GameClock();
 scene.add(createCourt());
 
 // Players: the state (the "passport") is what the game uses, the visual (the "photo") only draws it.
-// The opponent is alone for now, so it serves but leaves every other ball: it has nobody to pass to.
 const { setter: setterHome, spiker: spikerHome } = CPU.home;
 const human = createPlayerState('human', 'setter', setterHome.x, setterHome.netDistance);
 const teammate = createPlayerState('human', 'spiker', spikerHome.x, spikerHome.netDistance);
 human.teammate = teammate;
 teammate.teammate = human;
 const opponent = createPlayerState('ai', 'spiker', -spikerHome.x, -spikerHome.netDistance);
+const opponentSetter = createPlayerState('ai', 'setter', -setterHome.x, -setterHome.netDistance);
+opponent.teammate = opponentSetter;
+opponentSetter.teammate = opponent;
 const players = [
   { state: human, visual: new PlayerVisual(COLORS.human) },
   { state: teammate, visual: new PlayerVisual(COLORS.teammate) },
   { state: opponent, visual: new PlayerVisual(COLORS.ai) },
+  { state: opponentSetter, visual: new PlayerVisual(COLORS.aiTeammate) },
 ];
 for (const { visual } of players) scene.add(visual.object);
 
@@ -74,7 +77,7 @@ function showContact(player: PlayerState, contact: ContactEvent): void {
     contactEffects.flash(contact.position, contact.quality);
     return;
   }
-  if (contact.kind === 'spike') {
+  if (contact.kind === 'spike' || contact.kind === 'block') {
     clock.hold(0.03 + 0.06 * contact.quality);
     ballVisual.squash(ballState.velocity, 0.2 + 0.28 * contact.quality);
     contactEffects.flash(contact.position, contact.quality);
@@ -90,10 +93,11 @@ const input = new KeyboardInput();
 const humanController = new HumanController(human, input, ballState);
 const cpuController = new CpuController(teammate, ballState);
 const opponentController = new CpuController(opponent, ballState);
+const opponentSetterController = new CpuController(opponentSetter, ballState);
 
 installBallDebug(ballState, clock, opponent, opponentController); // temporary test controls
 installPlayerDebug(human, clock, ballState); // temporary readout
-installSpikeDebug(human, teammate, cpuController, ballState); // temporary choice of practice sets
+installSpikeDebug(human, [cpuController, opponentSetterController], ballState); // temporary choice of practice sets
 const viewDebug = installViewDebug(gameCamera.camera); // temporary camera comparison
 
 // Resize: update the renderer and the camera's shape so nothing stretches.
@@ -115,15 +119,16 @@ startGameLoop(
     humanController.update();
     cpuController.update(deltaSeconds);
     opponentController.update(deltaSeconds);
+    opponentSetterController.update(deltaSeconds);
     let isHit = false;
     for (const { state } of players) {
       const contact = updatePlayerActions(state, ballState, deltaSeconds);
       if (contact) showContact(state, contact);
-      if (contact?.kind === 'spike' || contact?.kind === 'serve') isHit = true;
+      if (contact && ['spike', 'serve', 'block'].includes(contact.kind)) isHit = true;
       updatePlayerMovement(state, deltaSeconds);
       updatePlayerFacing(state, ballState, deltaSeconds);
     }
-    // A spiked or served ball leaves on the next frame, so the hit pause shows it on the hand and not already far away.
+    // A spiked, blocked or served ball leaves on the next frame, so the hit pause shows it on the hand and not already far away.
     if (!isHit) stepBall(ballState, deltaSeconds);
 
     for (const { state, visual } of players) visual.update(state, ballState.position, deltaSeconds);

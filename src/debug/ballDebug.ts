@@ -70,6 +70,15 @@ export function installBallDebug(
     state.lastTouch = { kind: 'receive', half: 'human', by: null };
   };
 
+  // The same good pass on the other side of the net, so the red team attacks: for practising the block.
+  const passToRedSetter = (): void => {
+    const { x, height, netDistance } = RECEIVE.target;
+    const from = { x: -PASS_FROM.x, y: PASS_FROM.y, z: -PASS_FROM.z };
+    const to = { x: -x, y: height, z: -netDistance };
+    launchFrom(from, velocityToArrive(from, to, flightSeconds(from.y, RECEIVE.apexHeight.best, to.y)), PASS_SPIN);
+    state.lastTouch = { kind: 'receive', half: 'ai', by: null };
+  };
+
   window.addEventListener('keydown', (event) => {
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return; // leave browser shortcuts alone
 
@@ -81,6 +90,8 @@ export function installBallDebug(
     } else if (event.code === 'KeyB') {
       const to = { x: Math.random() * 4 - 2, y: RECEIVE.target.height, z: 1 + Math.random() * 3 };
       passToSetter(to, 3.2 + Math.random() * 1.2);
+    } else if (event.code === 'KeyG') {
+      passToRedSetter();
     } else if (event.code === 'KeyT') {
       clock.timeScale = clock.timeScale === 1 ? SLOW_MOTION_SCALE : 1;
     } else {
@@ -116,6 +127,7 @@ export function installBallDebug(
     ...RED_SERVES.map((serve) => `${serve.key.replace('Digit', '')}  ${serve.label}`),
     'V  Teammate pass to the setter',
     'B  Teammate pass, off target',
+    'G  Red team attacks (practise the block)',
     'R  Reset to launch point',
     'T  Toggle slow motion (everything)',
     'Console: ballDebug.launch({ velocity: [x,y,z], spin: [x,y,z] })',

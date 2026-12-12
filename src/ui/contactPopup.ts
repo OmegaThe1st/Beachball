@@ -6,6 +6,7 @@ const STYLE = {
   receive: { seconds: 0.8, fontSize: 20, rise: 0.4, punch: 0.5 }, // rise = meters it drifts up
   serve: { seconds: 0.9, fontSize: 24, rise: 0.5, punch: 0.5 },
   spike: { seconds: 0.9, fontSize: 24, rise: 0.5, punch: 0.7 },
+  block: { seconds: 0.9, fontSize: 24, rise: 0.5, punch: 0.7 },
   set: { seconds: 0.45, fontSize: 12, rise: 0.15, punch: 0 },
 };
 const BESIDE = { x: 1.1, y: 0.6 }; // meters from the ball, so the word never covers it
@@ -17,6 +18,9 @@ const TEXT: Record<ContactVerdict, { label: string; color: string }> = {
   late: { label: 'LATE', color: '#ffb38a' },
   stretched: { label: 'STRETCHED', color: '#ffb38a' },
   low: { label: 'LOW', color: '#ffb38a' },
+  stuff: { label: 'BLOCKED!', color: '#ffe066' },
+  soft: { label: 'SOFT BLOCK', color: '#ffffff' },
+  wipe: { label: 'OFF THE HANDS', color: '#ffb38a' },
   tooLeft: { label: 'TOO FAR LEFT', color: '#ffb38a' },
   tooRight: { label: 'TOO FAR RIGHT', color: '#ffb38a' },
   tooClose: { label: 'TOO CLOSE', color: '#ffb38a' },

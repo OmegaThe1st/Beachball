@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ContactEvent, PlayerState, forwardOf, wrapAngle, yawToNet, yawToward } from '../gameplay/playerState';
+import { ContactEvent, PlayerState, forwardOf, sideSign, wrapAngle, yawToNet, yawToward } from '../gameplay/playerState';
 import {
   PLAYER_BRAKE_LEAN_PER_ACCELERATION,
   PLAYER_DECELERATION,
@@ -12,6 +12,7 @@ import {
 } from '../world/constants';
 import { SERVE as SERVE_ACTION } from '../gameplay/actionConfig';
 import { AIR_SECONDS, secondsSinceTakeoff } from '../gameplay/spike';
+import { airSeconds, loadPower } from '../gameplay/block';
 import { Footwork, Stance, USUAL_STANCE, groundShare } from './footwork';
 import { Keyframe, sampleKeyframes } from './keyframes';
 import { LEFT, RIGHT, RigPose, SIDES, STANDING_PELVIS_HEIGHT, createRigPose, toHandSpace } from './playerRig';
@@ -127,6 +128,22 @@ const SWING_HAND_BEHIND_BALL = 0.13;
 const SWING_HAND_SETTLE_SECONDS = 0.1; // after contact, from the ball's real place into the follow-through
 const SWING_FADE_OUT = { from: 0.18, to: 0.38 }; // seconds after contact, into the landing
 
+// Blocking: the hips sink with the power being loaded, so the deepest crouch is the moment to let go. Held too
+// long, the body sags back up. In the air the arms go straight up and press over the net.
+const BLOCK = {
+  drop: { rushed: 0.16, loaded: 0.42, air: -0.04, landing: 0.34 },
+  tilt: { load: 0.36, air: 0.14 },
+  loadHand: { x: 0.25, y: -0.04, z: -0.28 },
+  airHand: { x: 0.15, y: 0.5, z: -0.3 },
+  inRate: 16,   // per second, into the blocking pose...
+  outRate: 8,   // ...and back out after landing
+  armRate: 20,
+  dropRate: 22,
+  maxShift: 0.35, // meters the hands go sideways toward the ball...
+  shiftRate: 18,
+  shiftWithin: { from: 4, to: 1 }, // ...once it is this close to the net
+};
+
 const BRAKE_DROP = 0.09;      // the hips sink this much at the hardest stop
 const BLEND_RATE = 13;        // per second: how fast the body moves between standing, running and braking
 const SWING_RATE = 32;        // per second: arms and hips follow the legs this closely, without snapping when a stride restarts
@@ -183,6 +200,10 @@ export class PlayerAnimator {
   private swingSince = 0;    // seconds since it did; negative before
   private readonly swingPoint = new THREE.Vector3();  // where the hand meets the ball, from the feet
   private readonly swingOffset = new THREE.Vector3(); // that place compared with the first pose in SWING_KEYS
+  private blockAmount = 0;   // 0 = not blocking, 1 = fully in the pose
+  private blockArms = 0;     // 0 = hands at the shoulders, 1 = over the net
+  private blockDrop = 0;
+  private blockShift = 0;    // meters the hands are off to the player's right
   private seenContact: ContactEvent | null = null;
   private breathTime = 0;
   private headYaw = 0;     // relative to the body's facing
@@ -206,6 +227,8 @@ export class PlayerAnimator {
     this.updateReceive(state, newContact, deltaSeconds);
     this.updateSet(state, newContact, lookAt, deltaSeconds);
     this.updateSpike(state, lookAt, deltaSeconds);
+    this.updateBlock(state, lookAt, deltaSeconds);
+    const block = this.blockAmount;
     const receive = this.receiveAmount;
     const set = this.setAmount;
     const spike = this.spikeAmount;
@@ -248,6 +271,10 @@ export class PlayerAnimator {
                 netYaw: yawToNet(state.half),
               }
             : null,
+        blockJump:
+          state.action.kind === 'block' && state.action.phase === 'jump'
+            ? { progress: state.action.airTime / airSeconds(state.action), sinceTakeoff: state.action.airTime }
+            : null,
       },
       deltaSeconds,
     );
@@ -277,7 +304,8 @@ export class PlayerAnimator {
     const moveDrop = THREE.MathUtils.lerp(READY.pelvisDrop, RUN.pelvisDrop, run) + BRAKE_DROP * this.brakeAmount;
     const receiveDrop = RECEIVE.pelvisDrop - RECEIVE.liftHips * this.liftAmount;
     const handsDrop = THREE.MathUtils.lerp(THREE.MathUtils.lerp(moveDrop, receiveDrop, receive), this.setDrop, set);
-    const drop = THREE.MathUtils.lerp(handsDrop, spikePose('drop'), spike);
+    const groundDrop = THREE.MathUtils.lerp(handsDrop, this.blockDrop, block);
+    const drop = THREE.MathUtils.lerp(groundDrop, spikePose('drop'), spike);
     pose.pelvis
       .set(0, STANDING_PELVIS_HEIGHT - drop + (this.bob + breath) * (1 - spike), 0)
       .addScaledVector(this.lean, HIP_SHIFT);
@@ -298,7 +326,8 @@ export class PlayerAnimator {
     const moveTilt = THREE.MathUtils.lerp(READY.forwardTilt, RUN.forwardTilt, run);
     const lowTilt = THREE.MathUtils.lerp(moveTilt, RECEIVE.forwardTilt, receive);
     const handsTilt = THREE.MathUtils.lerp(lowTilt, SET.forwardTilt, set);
-    const forwardTilt = THREE.MathUtils.lerp(handsTilt, spikePose('tilt'), spike);
+    const blockTilt = THREE.MathUtils.lerp(BLOCK.tilt.load, BLOCK.tilt.air, this.blockArms);
+    const forwardTilt = THREE.MathUtils.lerp(THREE.MathUtils.lerp(handsTilt, blockTilt, block), spikePose('tilt'), spike);
     tilt.set(forward.x, 0, forward.z).multiplyScalar(forwardTilt).add(this.lean);
     tilt.x += this.reach.x * RECEIVE.leanPerReach * receive;
     tilt.z += this.reach.z * RECEIVE.leanPerReach * receive;
@@ -326,6 +355,12 @@ export class PlayerAnimator {
       pose.hands[index].lerp(platform, receive);
       platform.set(side * SET.hand.x, SET.hand.y, SET.hand.z).add(ballInHands);
       pose.hands[index].lerp(platform, set);
+
+      const { loadHand, airHand } = BLOCK;
+      platform
+        .set(side * loadHand.x, loadHand.y, loadHand.z)
+        .lerp(wantedHands.set(side * airHand.x + this.blockShift, airHand.y, airHand.z), this.blockArms);
+      pose.hands[index].lerp(platform, block);
 
       const isHitting = index !== leadFoot;
       if (isHitting) {
@@ -440,6 +475,26 @@ export class PlayerAnimator {
       const left = 1 - smoothstep(this.spikeTime, this.spikeFadeOut.from, this.spikeFadeOut.to);
       this.spikeAmount = Math.min(this.spikeAmount, left);
     }
+  }
+
+  /** Sinks with the load, throws the arms up with the jump, and moves the hands sideways to meet the ball. */
+  private updateBlock({ action, position, half }: PlayerState, ball: THREE.Vector3, deltaSeconds: number): void {
+    const { lerp, clamp, smoothstep } = THREE.MathUtils;
+    const share = (rate: number): number => 1 - Math.exp(-rate * deltaSeconds);
+    const isBlocking = action.kind === 'block';
+    const isUp = isBlocking && action.phase === 'jump';
+    this.blockAmount += ((isBlocking ? 1 : 0) - this.blockAmount) * share(isBlocking ? BLOCK.inRate : BLOCK.outRate);
+
+    let wantedDrop = BLOCK.drop.landing;
+    if (isUp) wantedDrop = BLOCK.drop.air;
+    else if (isBlocking) wantedDrop = lerp(BLOCK.drop.rushed, BLOCK.drop.loaded, loadPower(action.held));
+    this.blockDrop += (wantedDrop - this.blockDrop) * share(BLOCK.dropRate);
+    this.blockArms += ((isUp ? 1 : 0) - this.blockArms) * share(BLOCK.armRate);
+
+    const { from, to } = BLOCK.shiftWithin;
+    const nearness = 1 - smoothstep(Math.abs(ball.z), to, from);
+    const toBall = clamp((ball.x - position.x) * sideSign(half), -BLOCK.maxShift, BLOCK.maxShift);
+    this.blockShift += ((isUp ? toBall * nearness : 0) - this.blockShift) * share(BLOCK.shiftRate);
   }
 
   /** Sends the swinging hand to the ball itself. Keeps the last aim after contact, for the follow-through to start from. */

@@ -89,6 +89,7 @@ export const COLORS = {
   human: { jersey: 0x2f7fff, shorts: 0x1d2b4a, skin: 0xc98a5e, hair: 0x2b1d14 },
   teammate: { jersey: 0x2f7fff, shorts: 0xf2f2f2, skin: 0xe0ac84, hair: 0xc9963f },
   ai: { jersey: 0xe5484d, shorts: 0x3a1d24, skin: 0x8d5a3b, hair: 0x17110d },
+  aiTeammate: { jersey: 0xe5484d, shorts: 0xf2f2f2, skin: 0xd9a27a, hair: 0x5a3418 },
   ballWhite: 0xfafafa,
   ballYellow: 0xffd23f,
   ballBlue: 0x2a6fdb,

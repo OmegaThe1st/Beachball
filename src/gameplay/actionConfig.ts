@@ -161,6 +161,42 @@ export const SERVE = {
   spin: 0.5,          // radians per second: a float hardly turns. Visual only
 } as const;
 
+/**
+ * Block: hold to load the legs, let go to jump. How long it was held decides the height of the jump, and
+ * the height at the moment the spike passes decides how much of the ball the hands cover.
+ * With a full jump, the hands are high enough to stuff a good spike for about a third of a second.
+ */
+export const BLOCK = {
+  maxStartDistance: 1.6, // from the net. Further back, the press does nothing
+  netDistance: 0.45,     // the player ends up here, however far back they started
+  pullRate: 8,           // per second: how eagerly they close in on it while loading...
+  maxPullSpeed: 2,       // ...up to this speed
+  movementScale: 0.35,   // sideways, while loading
+  driftKept: 0.4,        // share of that sideways speed that carries into the jump
+
+  // The hold, in seconds, and the share of the full jump height it gives.
+  hold: { perfectFrom: 0.28, perfectTo: 0.48, tooLong: 1 },
+  powerAtTap: 0.4,
+  powerAtTooLong: 0.45,
+  jumpHeight: 0.95,
+  recoverySeconds: 0.2,
+
+  // Where the hands meet the ball.
+  reachHeight: 2.05, // fingertips above the feet
+  reachOver: 0.15,   // the ball's center is this far on the other side of the net
+  fullCover: 0.3,    // fingertips this far above the bottom of the ball (its whole height) cover it fully
+  perfectRadius: 0.25, // sideways, between the ball and the middle of the body
+  maxReach: 0.65,
+
+  // Well covered and centered: straight down on the attacker's side.
+  stuff: { depth: { best: 1.7, worst: 3.2 }, seconds: { best: 0.28, worst: 0.5 } },
+  // Fingertips only: a slow high ball on the blocker's own side. The less they cover, the deeper it goes.
+  soft: { belowCoverage: 0.6, depth: { best: 2.6, worst: 5.5 }, apexRise: 1.5 },
+  // Edge of the hands: glances off sideways, often out.
+  wipe: { belowCentering: 0.45, sideways: { best: 1.8, worst: 3.6 }, depth: 3, apexRise: 0.5 },
+  spin: 6, // radians per second, visual only
+} as const;
+
 /** CPU players of either team. They press the same commands as a person, so these only decide when and where. */
 export const CPU = {
   // Where it waits between balls. x is to the right, facing the net. The human starts there too.
@@ -176,6 +212,7 @@ export const CPU = {
   // out when the spiker cannot make it any more.
   claimRadius: 0.6,
   lungeReach: 0.6,      // counts as being there from this far away
+  blockReactionSeconds: 0.28, // a blocked ball changes direction too suddenly to read at once
 
   // Seconds before the ball's arrival it aims to press, and how far off it can be either way.
   receiveLead: { aim: 0.09, error: 0.1 }, // a late press would let the ball drop

@@ -78,6 +78,21 @@ export interface ServeAction {
   swing: Swing | null; // null until the second press
 }
 
+/**
+ * load: legs bending, for as long as the key is `held`. jump: in the air with the hands up.
+ * `passed` is how the spike went by the hands: how much of it they covered (negative = it went over)
+ * and how far to the side it was, in meters.
+ */
+export interface BlockAction {
+  kind: 'block';
+  phase: 'load' | 'jump';
+  held: number;
+  airTime: number;
+  jumpSpeed: number;
+  takeoffZ: number;
+  passed: { cover: number; offset: number } | null;
+}
+
 /** What a player is doing. One thing at a time. */
 export type PlayerAction =
   | { kind: 'free' }
@@ -86,6 +101,7 @@ export type PlayerAction =
   | SetAction
   | SpikeAction
   | ServeAction
+  | BlockAction
   | { kind: 'recover'; remaining: number };
 
 /** The one-word summary of a contact: how good it was or, if it was poor, the main reason. */
@@ -96,6 +112,10 @@ export type ContactVerdict =
   | 'late'
   | 'stretched'
   | 'low' // a spike hit well below the top of the jump
+  // What became of a blocked ball: straight back down, slowed down, or off the edge of the hands.
+  | 'stuff'
+  | 'soft'
+  | 'wipe'
   // Where a setter stood, facing the net. Close and deep are measured from the net.
   | 'tooLeft'
   | 'tooRight'
@@ -104,12 +124,12 @@ export type ContactVerdict =
 
 /** A player touched the ball. Effects, feedback and debug tools read this. */
 export interface ContactEvent {
-  kind: 'serve' | 'receive' | 'set' | 'spike';
+  kind: 'serve' | 'receive' | 'set' | 'spike' | 'block';
   position: THREE.Vector3; // the ball's center at contact
   quality: number;         // 0..1, positioning and timing combined
   positioning: number;     // 0..1. For a spike: the synchronization with the set. Always 1 for a serve
-  timing: number;          // 0..1. Always 1 for a set, which has no timing
-  lead: number;            // seconds between the press and the ball's arrival. 0 for a set
+  timing: number;          // 0..1. Always 1 for a set, which has no timing. For a block: how much of the ball the hands covered
+  lead: number;            // seconds between the press and the ball's arrival. 0 for a set or a block
   verdict: ContactVerdict;
 }
 
@@ -180,11 +200,15 @@ export function sideSign(half: CourtHalf): 1 | -1 {
   return half === 'human' ? 1 : -1;
 }
 
-/** The ball is live, on the player's own side, and someone else touched it last: nobody plays it twice in a row. */
+/**
+ * The ball is live, on the player's own side, and someone else touched it last: nobody plays it twice in a row.
+ * A block does not count as a touch, so the blocker may play the ball again.
+ */
 export function canTouch(player: PlayerState, ball: BallState): boolean {
   const isOnOwnSide = ball.position.z * sideSign(player.half) > 0;
   const isLive = ball.landing === null && ball.phase !== 'guided';
-  return isOnOwnSide && isLive && ball.lastTouch?.by !== player && player.touchLockout <= 0;
+  const isOwnTouch = ball.lastTouch?.by === player && ball.lastTouch.kind !== 'block';
+  return isOnOwnSide && isLive && !isOwnTouch && player.touchLockout <= 0;
 }
 
 /** The yaw that faces straight at the net. */

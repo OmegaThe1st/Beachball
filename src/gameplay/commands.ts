@@ -1,5 +1,5 @@
 /** Something a player can be told to do with one press. What it means is up to the actions. */
-export type ActionCommand = 'serve' | 'receive' | 'spike' | 'cyclePosition' | 'cycleTempo';
+export type ActionCommand = 'serve' | 'receive' | 'spike' | 'block' | 'cyclePosition' | 'cycleTempo';
 
 /** How long a press waits for its moment before it is forgotten, in game seconds. */
 export const COMMAND_QUEUE_SECONDS = 0.15;
@@ -20,6 +20,8 @@ export class PlayerCommands {
   /** Wanted direction on the court in world axes. Length 0 = stand still, 1 = full speed. */
   moveX = 0;
   moveZ = 0;
+  /** A block keeps loading while this is true and jumps when it ends. */
+  isHoldingBlock = false;
 
   private readonly queue: QueuedCommand[] = [];
 

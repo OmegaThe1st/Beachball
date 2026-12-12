@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BLOCK } from '../gameplay/actionConfig';
 import { PlayerState, sideSign } from '../gameplay/playerState';
 import {
   HALF_LENGTH,
@@ -21,12 +22,14 @@ const previousVelocity = new THREE.Vector3();
 
 /**
  * Moves a player across the sand according to their commands. Works for either half.
- * A spike moves the player itself (gameplay/spike.ts), so then only the limits apply.
+ * A spike and the jump of a block move the player themselves (spike.ts, block.ts), so then only the limits apply.
  * A server starts behind the baseline: they may stay there or come in, but not go further out.
  */
 export function updatePlayerMovement(player: PlayerState, deltaSeconds: number): void {
   const farthest = Math.max(MAX_NET_DISTANCE, player.position.z * sideSign(player.half));
-  if (player.action.kind !== 'spike') steer(player, deltaSeconds);
+  const { action } = player;
+  const movesItself = action.kind === 'spike' || (action.kind === 'block' && action.phase === 'jump');
+  if (!movesItself) steer(player, deltaSeconds);
   keepInsideOwnHalf(player, farthest);
 }
 
@@ -37,8 +40,14 @@ function steer(player: PlayerState, deltaSeconds: number): void {
   // A server only moves along the baseline, and stands still once the ball goes up.
   if (action.kind !== 'serve') wantedVelocity.set(commands.moveX, 0, commands.moveZ).clampLength(0, 1);
   else wantedVelocity.set(action.phase === 'hold' ? commands.moveX : 0, 0, 0).clampLength(0, 1);
-  const hasInput = wantedVelocity.lengthSq() > 0;
+  // A blocker loading for the jump shuffles along the net and is drawn in to the right distance from it.
+  if (action.kind === 'block') wantedVelocity.set(commands.moveX, 0, 0).clampLength(0, 1);
   wantedVelocity.multiplyScalar(PLAYER_MAX_SPEED * player.movementScale);
+  if (action.kind === 'block') {
+    const toSpot = sideSign(player.half) * BLOCK.netDistance - position.z;
+    wantedVelocity.z = THREE.MathUtils.clamp(toSpot * BLOCK.pullRate, -BLOCK.maxPullSpeed, BLOCK.maxPullSpeed);
+  }
+  const hasInput = wantedVelocity.lengthSq() > 0;
 
   // 2. Move the current velocity toward it at a limited rate, which is what gives the player weight.
   previousVelocity.copy(velocity);

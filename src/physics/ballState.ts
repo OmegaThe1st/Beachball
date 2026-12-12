@@ -29,7 +29,7 @@ export interface BallLanding {
 
 /** The last time a player played the ball. A new object for every touch, so touches can be told apart. */
 export interface BallTouch {
-  kind: 'serve' | 'receive' | 'set' | 'spike';
+  kind: 'serve' | 'receive' | 'set' | 'spike' | 'block';
   half: CourtHalf;
   by: object | null; // the player, only ever compared. null = a debug ball
 }
