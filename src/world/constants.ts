@@ -7,7 +7,7 @@ export const COURT_LENGTH = 16; // size along Z
 export const HALF_WIDTH = COURT_WIDTH / 2;   // 4
 export const HALF_LENGTH = COURT_LENGTH / 2; // 8
 
-export const LINE_THICKNESS = 0.12;
+export const LINE_THICKNESS = 0.08;
 
 export const NET_HEIGHT = 2.4;
 export const NET_TAPE_HEIGHT = 0.2;
@@ -21,8 +21,22 @@ export const PLAYER_HEIGHT = 1.8; // total height, including the rounded caps
 
 // Movement tuning (velocity-based). All speeds are in units per second.
 export const PLAYER_MAX_SPEED = 5;        // top running speed
-export const PLAYER_ACCELERATION = 30;    // units/s^2 while a movement key is held (rest -> full speed in ~0.17 s)
-export const PLAYER_DECELERATION = 35;    // units/s^2 while no key is held (full speed -> stop in ~0.14 s)
+export const PLAYER_ACCELERATION = 32;    // units/s^2 speeding up (rest -> full speed in ~0.16 s)
+export const PLAYER_TURN_ACCELERATION = 48; // units/s^2 in a full reversal; gentler turns blend toward the line above
+export const PLAYER_DECELERATION = 26;    // units/s^2 with no input (full speed -> stop in ~0.19 s, a ~0.5 m slide)
+
+// Facing (see systems/playerFacing.ts).
+export const PLAYER_FACING_RESPONSE = 14;       // per second; higher turns faster (14 = about 90% of a turn in 0.16 s)
+export const PLAYER_RUN_TURN_DEG = 50;          // how far a full-speed sideways run opens the body into the run
+export const PLAYER_FACING_HOLD_DISTANCE = 0.6; // ball closer than this (seen from above): face the net instead
+
+// Lean (visual only, see entities/playerAnimator.ts). The body tips into a run.
+export const PLAYER_LEAN_PER_SPEED = 0.02;         // radians per m/s
+export const PLAYER_LEAN_PER_ACCELERATION = 0.005; // radians per m/s^2
+export const PLAYER_BRAKE_LEAN_PER_ACCELERATION = 0.002; // same, while slowing down; higher rocks back more on a stop
+export const PLAYER_MAX_LEAN = 0.3;                // radians
+export const PLAYER_LEAN_STIFFNESS = 16;           // how fast the body catches up; lower feels heavier
+export const PLAYER_LEAN_DAMPING = 1;              // 1 = settles in one motion; below 1 sways past first
 
 // Starting spots: the human is on the +Z half, the AI on the -Z half.
 export const HUMAN_START_Z = 4;
@@ -34,9 +48,9 @@ export const NET_HALF_WIDTH = HALF_WIDTH + NET_POST_OFFSET; // 4.3
 // ---------------------------------------------------------------------------
 // Ball and ball physics. Scale: 1 unit = 1 meter, so speeds are in m/s.
 // ---------------------------------------------------------------------------
-export const BALL_RADIUS = 0.25; // stylized: a real ball is ~0.105, but that would be tiny on screen
+export const BALL_RADIUS = 0.15; // a bit larger than a real ball (~0.105) so it stays easy to follow
 
-export const GRAVITY = 9.81; // m/s^2, pulling toward -Y
+export const GRAVITY = 14; // m/s^2, pulling toward -Y
 
 // Sand: absorbs almost all of the impact.
 export const SAND_RESTITUTION = 0.15;            // fraction of downward speed kept as upward bounce speed
@@ -65,12 +79,14 @@ export const MAX_SUBSTEPS_PER_FRAME = 32;
 export const COLORS = {
   sky: 0x87ceeb,
   sand: 0xe8d29a,
+  wetSand: 0xb99a66,
+  sea: 0x2f9fc4,
   line: 0xffffff,
   net: 0xf5f5f5,
   netTape: 0xffffff,
   post: 0x444444,
-  human: 0x2f7fff,
-  ai: 0xe5484d,
+  human: { jersey: 0x2f7fff, shorts: 0x1d2b4a, skin: 0xc98a5e, hair: 0x2b1d14 },
+  ai: { jersey: 0xe5484d, shorts: 0x3a1d24, skin: 0x8d5a3b, hair: 0x17110d },
   ballWhite: 0xfafafa,
   ballYellow: 0xffd23f,
   ballBlue: 0x2a6fdb,

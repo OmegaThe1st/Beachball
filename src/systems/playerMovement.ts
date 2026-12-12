@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { KeyboardInput } from '../input/keyboard';
+import { PlayerState, sideSign } from '../gameplay/playerState';
 import {
   HALF_LENGTH,
   HALF_WIDTH,
@@ -7,95 +7,72 @@ import {
   PLAYER_DECELERATION,
   PLAYER_MAX_SPEED,
   PLAYER_RADIUS,
+  PLAYER_TURN_ACCELERATION,
 } from '../world/constants';
 
-/** The rectangle (in X and Z) that the human's center is allowed to be inside. */
-const BOUNDS = {
-  minX: -HALF_WIDTH + PLAYER_RADIUS,
-  maxX: HALF_WIDTH - PLAYER_RADIUS,
-  minZ: PLAYER_RADIUS,              // stay on the +Z side; the net is at Z = 0
-  maxZ: HALF_LENGTH - PLAYER_RADIUS,
-};
+// How far the player's center may go: up to the lines, and never through the net.
+const MAX_X = HALF_WIDTH - PLAYER_RADIUS;
+const MIN_NET_DISTANCE = PLAYER_RADIUS;
+const MAX_NET_DISTANCE = HALF_LENGTH - PLAYER_RADIUS;
 
-/** Moves the player each frame based on WASD input, using a velocity with acceleration. */
-export class PlayerMovement {
-  // Reused every frame to avoid creating garbage objects 60 times per second.
-  private readonly inputDirection = new THREE.Vector2();
-  private readonly targetVelocity = new THREE.Vector2();
-  private readonly velocityChange = new THREE.Vector2();
+// Reused every frame to avoid creating garbage objects.
+const wantedVelocity = new THREE.Vector3();
+const previousVelocity = new THREE.Vector3();
 
-  /** Current velocity in world units per second: x = along court width, y = along court length (Z). */
-  private readonly velocity = new THREE.Vector2();
+/** Moves a player across the sand according to their commands. Works for either half. */
+export function updatePlayerMovement(player: PlayerState, deltaSeconds: number): void {
+  const { commands, position, velocity } = player;
 
-  constructor(
-    private readonly player: THREE.Object3D,
-    private readonly input: KeyboardInput,
-  ) {}
+  // 1. The velocity we want. Limited to length 1 so diagonals are not faster.
+  wantedVelocity.set(commands.moveX, 0, commands.moveZ).clampLength(0, 1);
+  const hasInput = wantedVelocity.lengthSq() > 0;
+  wantedVelocity.multiplyScalar(PLAYER_MAX_SPEED);
 
-  update(deltaSeconds: number): void {
-    // 1. Read the keys into a direction. World-axis mapping: W = -Z, S = +Z, A = -X, D = +X.
-    //    (The Vector2's "y" holds the world Z value.)
-    this.inputDirection.set(0, 0);
-    if (this.input.isPressed('KeyW')) this.inputDirection.y -= 1;
-    if (this.input.isPressed('KeyS')) this.inputDirection.y += 1;
-    if (this.input.isPressed('KeyA')) this.inputDirection.x -= 1;
-    if (this.input.isPressed('KeyD')) this.inputDirection.x += 1;
+  // 2. Move the current velocity toward it at a limited rate, which is what gives the player weight.
+  previousVelocity.copy(velocity);
+  const rate = hasInput ? accelerationToward(velocity, wantedVelocity) : PLAYER_DECELERATION;
+  moveToward(velocity, wantedVelocity, rate * deltaSeconds);
 
-    // 2. Normalize so diagonals are not faster, then scale to get the TARGET velocity:
-    //    the velocity we want to reach. No keys held means the target is zero (stop).
-    const hasInput = this.inputDirection.lengthSq() > 0;
-    if (hasInput) this.inputDirection.normalize();
-    this.targetVelocity.copy(this.inputDirection).multiplyScalar(PLAYER_MAX_SPEED);
+  // 3. Move. The average of the old and new velocity keeps distances the same at any frame rate.
+  position.addScaledVector(previousVelocity.add(velocity), 0.5 * deltaSeconds);
 
-    // 3. Move the CURRENT velocity toward the target, by at most (rate * deltaSeconds).
-    //    Holding a key uses the acceleration rate; releasing uses the (stronger) deceleration rate.
-    const rate = hasInput ? PLAYER_ACCELERATION : PLAYER_DECELERATION;
-    this.moveVelocityToward(this.targetVelocity, rate * deltaSeconds);
+  keepInsideOwnHalf(player);
+}
 
-    // 4. Move the position: distance = velocity * time.
-    this.player.position.x += this.velocity.x * deltaSeconds;
-    this.player.position.z += this.velocity.y * deltaSeconds;
+/**
+ * Speeding up uses the normal rate. Changing direction digs the feet in and pushes harder, the more
+ * so the sharper the turn, so a full reversal feels quick without being instant.
+ */
+function accelerationToward(velocity: THREE.Vector3, wanted: THREE.Vector3): number {
+  const lengths = velocity.length() * wanted.length();
+  if (lengths < 1e-6) return PLAYER_ACCELERATION; // starting from a standstill
+  const sharpness = (1 - velocity.dot(wanted) / lengths) / 2; // 0 = straight on, 1 = full reversal
+  return THREE.MathUtils.lerp(PLAYER_ACCELERATION, PLAYER_TURN_ACCELERATION, sharpness);
+}
 
-    // 5. Clamp to the court. If a wall stopped us, also cancel the velocity pointing into it,
-    //    so no hidden speed is stored up and moving away feels immediate.
-    this.keepInsideBounds();
+/** Moves `current` in a straight line toward `target` by at most `maxChange`, never overshooting. */
+function moveToward(current: THREE.Vector3, target: THREE.Vector3, maxChange: number): void {
+  const distance = current.distanceTo(target);
+  if (distance <= maxChange) current.copy(target);
+  else current.lerp(target, maxChange / distance);
+}
+
+/** Stops the player at the lines and the net, and cancels the speed going into them. */
+function keepInsideOwnHalf(player: PlayerState): void {
+  const { position, velocity } = player;
+  const sign = sideSign(player.half);
+
+  if (Math.abs(position.x) > MAX_X) {
+    const edge = Math.sign(position.x);
+    position.x = edge * MAX_X;
+    if (velocity.x * edge > 0) velocity.x = 0;
   }
 
-  /**
-   * Moves `velocity` in a straight line toward `target`, never overshooting.
-   * Because it moves along a straight line between two points that are both within
-   * max speed of the origin, the velocity can never exceed the max speed.
-   */
-  private moveVelocityToward(target: THREE.Vector2, maxChange: number): void {
-    this.velocityChange.subVectors(target, this.velocity);
-    const distance = this.velocityChange.length();
-
-    if (distance <= maxChange) {
-      // Close enough to arrive this frame: snap exactly to the target (so we stop at exactly 0).
-      this.velocity.copy(target);
-    } else {
-      // Otherwise take a step of length maxChange in the direction of the target.
-      this.velocity.addScaledVector(this.velocityChange, maxChange / distance);
-    }
-  }
-
-  private keepInsideBounds(): void {
-    const position = this.player.position;
-
-    if (position.x < BOUNDS.minX) {
-      position.x = BOUNDS.minX;
-      this.velocity.x = Math.max(this.velocity.x, 0); // cannot keep moving toward -X
-    } else if (position.x > BOUNDS.maxX) {
-      position.x = BOUNDS.maxX;
-      this.velocity.x = Math.min(this.velocity.x, 0); // cannot keep moving toward +X
-    }
-
-    if (position.z < BOUNDS.minZ) {
-      position.z = BOUNDS.minZ;
-      this.velocity.y = Math.max(this.velocity.y, 0); // cannot keep moving toward the net
-    } else if (position.z > BOUNDS.maxZ) {
-      position.z = BOUNDS.maxZ;
-      this.velocity.y = Math.min(this.velocity.y, 0); // cannot keep moving toward the back line
-    }
+  const netDistance = position.z * sign;
+  const allowed = THREE.MathUtils.clamp(netDistance, MIN_NET_DISTANCE, MAX_NET_DISTANCE);
+  if (netDistance !== allowed) {
+    position.z = allowed * sign;
+    const isMovingOut = velocity.z * sign * (netDistance - allowed) > 0;
+    if (isMovingOut) velocity.z = 0;
   }
 }

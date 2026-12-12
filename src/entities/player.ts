@@ -1,20 +1,24 @@
 import * as THREE from 'three';
-import { PLAYER_HEIGHT, PLAYER_RADIUS } from '../world/constants';
+import { PlayerState } from '../gameplay/playerState';
+import { PlayerAnimator } from './playerAnimator';
+import { PlayerLook, PlayerRig } from './playerRig';
 
-/**
- * Creates a capsule placeholder standing on the sand at (x, 0, z).
- * Used for both the human and the AI; only the color and start position differ.
- */
-export function createPlayer(color: number, x: number, z: number): THREE.Mesh {
-  // CapsuleGeometry(radius, length): `length` is only the straight middle section,
-  // so the total height is length + 2 * radius (the two rounded caps).
-  const bodyLength = PLAYER_HEIGHT - 2 * PLAYER_RADIUS;
-  const geometry = new THREE.CapsuleGeometry(PLAYER_RADIUS, bodyLength, 6, 12);
-  const material = new THREE.MeshStandardMaterial({ color });
+/** Draws one player. It reads PlayerState and never writes to it, so animation cannot affect the game. */
+export class PlayerVisual {
+  readonly object: THREE.Object3D;
 
-  const player = new THREE.Mesh(geometry, material);
-  // The capsule is centered on its middle, so lift it by half its height to touch the ground.
-  player.position.set(x, PLAYER_HEIGHT / 2, z);
-  player.castShadow = true;
-  return player;
+  private readonly rig: PlayerRig;
+  private readonly animator = new PlayerAnimator();
+
+  constructor(look: PlayerLook) {
+    this.rig = new PlayerRig(look);
+    this.object = this.rig.root;
+  }
+
+  /** @param lookAt what the head follows, in world space (the ball) */
+  update(state: PlayerState, lookAt: THREE.Vector3, deltaSeconds: number): void {
+    this.animator.update(state, lookAt, deltaSeconds);
+    this.rig.apply(this.animator.pose);
+    this.object.position.copy(state.position);
+  }
 }

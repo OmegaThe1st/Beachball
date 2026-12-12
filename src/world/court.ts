@@ -13,12 +13,16 @@ import {
   NET_THICKNESS,
 } from './constants';
 
-/** Builds the sand, boundary lines, center line, net, and posts as one group. */
+const SHORE_Z = -13;        // where the sand meets the water, behind the far baseline
+const BEACH_EXTENT = 60;    // far enough that the camera never sees an edge
+const NET_MESH_SIZE = 0.12; // meters between the net's cords
+
+/** Builds the beach, boundary lines, center line, net, and posts as one group. */
 export function createCourt(): THREE.Group {
   const court = new THREE.Group();
   court.name = 'court';
 
-  court.add(createSand());
+  for (const ground of createBeach()) court.add(ground);
   for (const line of createLines()) court.add(line);
   court.add(createNet());
   for (const post of createPosts()) court.add(post);
@@ -26,16 +30,44 @@ export function createCourt(): THREE.Group {
   return court;
 }
 
-function createSand(): THREE.Mesh {
-  // Slightly larger than the court so the sand frames the lines.
-  const margin = 3;
-  const geometry = new THREE.PlaneGeometry(COURT_WIDTH + margin * 2, COURT_LENGTH + margin * 2);
-  const material = new THREE.MeshStandardMaterial({ color: COLORS.sand });
-  const sand = new THREE.Mesh(geometry, material);
-  // PlaneGeometry faces +Z by default; rotate -90 degrees around X so it lies flat (faces +Y).
-  sand.rotation.x = -Math.PI / 2;
-  sand.receiveShadow = true;
-  return sand;
+/** Sand all around the court, with the sea behind the far side as a plain backdrop for high balls. */
+function createBeach(): THREE.Mesh[] {
+  const makeStrip = (color: number, fromZ: number, toZ: number): THREE.Mesh => {
+    const strip = new THREE.Mesh(
+      new THREE.PlaneGeometry(BEACH_EXTENT * 2, toZ - fromZ),
+      new THREE.MeshStandardMaterial({ color }),
+    );
+    // PlaneGeometry faces +Z by default; rotate -90 degrees around X so it lies flat (faces +Y).
+    strip.rotation.x = -Math.PI / 2;
+    strip.position.z = (fromZ + toZ) / 2;
+    strip.receiveShadow = true;
+    return strip;
+  };
+
+  return [
+    makeStrip(COLORS.sand, SHORE_Z, BEACH_EXTENT),
+    makeStrip(COLORS.wetSand, SHORE_Z - 0.8, SHORE_Z),
+    makeStrip(COLORS.sea, -BEACH_EXTENT, SHORE_Z - 0.8),
+  ];
+}
+
+/** See-through net cords: one square of the mesh, repeated across the net. */
+function createNetTexture(width: number, height: number): THREE.Texture {
+  const size = 64;
+  const cord = 7;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const draw = canvas.getContext('2d');
+  if (!draw) throw new Error('Could not draw the net texture');
+  draw.fillStyle = '#ffffff';
+  draw.fillRect(0, 0, size, cord);
+  draw.fillRect(0, 0, cord, size);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(Math.round(width / NET_MESH_SIZE), Math.round(height / NET_MESH_SIZE));
+  texture.anisotropy = 8; // keeps the cords sharp when seen at an angle
+  return texture;
 }
 
 function createLines(): THREE.Mesh[] {
@@ -63,19 +95,20 @@ function createNet(): THREE.Group {
   const net = new THREE.Group();
   const netWidth = COURT_WIDTH + NET_POST_OFFSET * 2;
 
-  // The net body: a thin, semi-transparent box so you can see through it.
+  // The net body: a flat sheet of cords, so the far side stays visible through it.
   const bodyHeight = NET_HEIGHT - NET_TAPE_HEIGHT;
   const body = new THREE.Mesh(
-    new THREE.BoxGeometry(netWidth, bodyHeight, NET_THICKNESS),
+    new THREE.PlaneGeometry(netWidth, bodyHeight),
     new THREE.MeshStandardMaterial({
       color: COLORS.net,
+      map: createNetTexture(netWidth, bodyHeight),
       transparent: true,
-      opacity: 0.35,
+      opacity: 0.75,
+      depthWrite: false,
       side: THREE.DoubleSide,
     }),
   );
   body.position.set(0, bodyHeight / 2, 0);
-  body.castShadow = true;
   net.add(body);
 
   // The white tape along the top edge of the net.
