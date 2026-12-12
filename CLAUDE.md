@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Beach volleyball game prototype: Three.js + TypeScript + Vite, no UI framework. It is built in milestones.
 
-This branch (`milestone-3-revamped`) restarts the gameplay mechanics from the Milestone 2 baseline. It has the court, ball physics, player foundations (movement with weight, facing, a command queue), and a jointed player with idle, run, turn and stop animation. The serve, the receive, the set, the spike and the block exist. Simple CPU players fill the other three places, so rallies go back and forth. CPU players do not block yet, and there is no scoring. The earlier Milestone 3 mechanics live on `main`: copy individual pieces over when a step needs them, do not merge them.
+Milestone 3 (the gameplay mechanics, restarted from the Milestone 2 baseline) is done. Milestone 4 is the main gameplay loop. The game has the court, ball physics, player foundations (movement with weight, facing, a command queue), and a jointed player with idle, run, turn and stop animation. The serve, the receive, the set, the spike and the block exist. Simple CPU players fill the other three places, so rallies go back and forth. CPU players do not block yet, and there is no scoring. The earlier Milestone 3 mechanics were replaced and are only in the git history, at commit `903057e`: copy individual pieces from there when a step needs them.
 
 ## Commands
 
