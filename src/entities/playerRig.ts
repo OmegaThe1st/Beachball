@@ -41,6 +41,7 @@ export interface RigPose {
   headRotation: THREE.Quaternion;
   feet: [FootPose, FootPose];
   hands: [THREE.Vector3, THREE.Vector3];
+  elbowsForward: number; // 0 = elbows go out, down and back. 1 = out and forward, for hands overhead
 }
 
 export function createRigPose(): RigPose {
@@ -52,7 +53,19 @@ export function createRigPose(): RigPose {
     headRotation: new THREE.Quaternion(),
     feet: [foot(), foot()],
     hands: [new THREE.Vector3(), new THREE.Vector3()],
+    elbowsForward: 0,
   };
+}
+
+function waistOf(pose: RigPose, out: THREE.Vector3): THREE.Vector3 {
+  return out.set(0, WAIST_HEIGHT, 0).applyQuaternion(pose.pelvisRotation).add(pose.pelvis);
+}
+
+/** Converts a point measured from the player's feet to the space of `pose.hands`. Pose the pelvis and chest first. */
+export function toHandSpace(pose: RigPose, point: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+  out.subVectors(point, waistOf(pose, waist)).applyQuaternion(unturn.copy(pose.chestRotation).invert());
+  out.y -= SHOULDER.y;
+  return out;
 }
 
 /** A player's colors. */
@@ -71,9 +84,11 @@ interface Limb {
 // Reused every frame.
 const UP = new THREE.Vector3(0, 1, 0);
 const waist = new THREE.Vector3();
+const unturn = new THREE.Quaternion();
 const start = new THREE.Vector3();
 const target = new THREE.Vector3();
 const bendToward = new THREE.Vector3();
+const overheadElbow = new THREE.Vector3();
 const joint = new THREE.Vector3();
 const end = new THREE.Vector3();
 const direction = new THREE.Vector3();
@@ -112,7 +127,7 @@ export class PlayerRig {
     this.pelvis.position.copy(pose.pelvis);
     this.pelvis.quaternion.copy(pose.pelvisRotation);
 
-    waist.set(0, WAIST_HEIGHT, 0).applyQuaternion(pose.pelvisRotation).add(pose.pelvis);
+    waistOf(pose, waist);
     this.chest.position.copy(waist);
     this.chest.quaternion.copy(pose.chestRotation);
 
@@ -143,7 +158,10 @@ export class PlayerRig {
     const hand = pose.hands[index];
     start.set(side * SHOULDER.x, SHOULDER.y, 0).applyQuaternion(pose.chestRotation).add(waist);
     target.set(hand.x, SHOULDER.y + hand.y, hand.z).applyQuaternion(pose.chestRotation).add(waist);
-    bendToward.set(side * 0.45, -0.6, 0.8).applyQuaternion(pose.chestRotation); // elbows go out, down and back
+    bendToward
+      .set(side * 0.45, -0.6, 0.8)
+      .lerp(overheadElbow.set(side * 0.8, -0.3, -0.6), pose.elbowsForward)
+      .applyQuaternion(pose.chestRotation);
     solveLimb(start, target, UPPER_ARM, FOREARM, bendToward, joint, end);
 
     placeBone(this.arms[index].upper, start, joint);

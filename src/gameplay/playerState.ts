@@ -1,9 +1,61 @@
 import * as THREE from 'three';
-import { CourtHalf } from '../physics/ballState';
+import { BallState, BallTouch, CourtHalf } from '../physics/ballState';
+import { SetPosition, SetTempo } from './actionConfig';
 import { PlayerCommands } from './commands';
 
 export type PlayerRole = 'setter' | 'spiker';
 export type Handedness = 'right' | 'left';
+
+/**
+ * ready: hands up, waiting for the pass. contact: the hands are guiding the ball, for `elapsed` seconds.
+ * `offset` is how far off-center the ball comes; `meet` is where, measured from the player's feet.
+ */
+export interface SetAction {
+  kind: 'set';
+  phase: 'ready' | 'contact';
+  elapsed: number;
+  offset: THREE.Vector3;
+  meet: THREE.Vector3;
+}
+
+/** What the setter wants to do with the pass that is in the air. */
+export interface SetChoice {
+  pass: BallTouch; // the touch this choice belongs to
+  position: SetPosition;
+  tempo: SetTempo;
+}
+
+/** What a player is doing. One thing at a time. */
+export type PlayerAction =
+  | { kind: 'free' }
+  /** Platform out. `reach` is where the ball will meet it, measured from the platform's usual place. */
+  | { kind: 'receive'; elapsed: number; reach: THREE.Vector3 }
+  | SetAction
+  | { kind: 'recover'; remaining: number };
+
+/** The one-word summary of a contact: how good it was or, if it was poor, the main reason. */
+export type ContactVerdict =
+  | 'perfect'
+  | 'good'
+  | 'early'
+  | 'late'
+  | 'stretched'
+  // Where a setter stood, facing the net. Close and deep are measured from the net.
+  | 'tooLeft'
+  | 'tooRight'
+  | 'tooClose'
+  | 'tooDeep';
+
+/** A player touched the ball. Effects, feedback and debug tools read this. */
+export interface ContactEvent {
+  kind: 'receive' | 'set';
+  position: THREE.Vector3; // the ball's center at contact
+  quality: number;         // 0..1, positioning and timing combined
+  positioning: number;     // 0..1
+  timing: number;          // 0..1. Always 1 for a set, which has no timing
+  lead: number;            // seconds between the press and the ball's arrival. 0 for a set
+  verdict: ContactVerdict;
+}
 
 /**
  * Everything the game knows about one player. Pure data: the visual (entities/player.ts) only reads
@@ -17,6 +69,11 @@ export interface PlayerState {
   role: PlayerRole;
   handedness: Handedness;  // the hitting arm
   commands: PlayerCommands;
+  action: PlayerAction;
+  setChoice: SetChoice | null; // only while this player can set the ball
+  movementScale: number;   // 1 = full speed. Actions lower it while they hold the player
+  touchLockout: number;    // seconds until this player may touch the ball again
+  lastContact: ContactEvent | null;
 }
 
 export function createPlayerState(half: CourtHalf, role: PlayerRole, x: number, z: number): PlayerState {
@@ -28,6 +85,11 @@ export function createPlayerState(half: CourtHalf, role: PlayerRole, x: number, 
     role,
     handedness: 'right',
     commands: new PlayerCommands(),
+    action: { kind: 'free' },
+    setChoice: null,
+    movementScale: 1,
+    touchLockout: 0,
+    lastContact: null,
   };
 }
 
@@ -40,6 +102,12 @@ export function setRole(player: PlayerState, role: PlayerRole): void {
 /** +1 for the human's half (+Z), -1 for the AI's half (-Z). */
 export function sideSign(half: CourtHalf): 1 | -1 {
   return half === 'human' ? 1 : -1;
+}
+
+/** The ball is live, on the player's own side, and they did not just touch it. */
+export function canTouch(player: PlayerState, ball: BallState): boolean {
+  const isOnOwnSide = ball.position.z * sideSign(player.half) > 0;
+  return isOnOwnSide && ball.landing === null && ball.phase !== 'guided' && player.touchLockout <= 0;
 }
 
 /** The yaw that faces straight at the net. */

@@ -26,7 +26,7 @@ export function updatePlayerMovement(player: PlayerState, deltaSeconds: number):
   // 1. The velocity we want. Limited to length 1 so diagonals are not faster.
   wantedVelocity.set(commands.moveX, 0, commands.moveZ).clampLength(0, 1);
   const hasInput = wantedVelocity.lengthSq() > 0;
-  wantedVelocity.multiplyScalar(PLAYER_MAX_SPEED);
+  wantedVelocity.multiplyScalar(PLAYER_MAX_SPEED * player.movementScale);
 
   // 2. Move the current velocity toward it at a limited rate, which is what gives the player weight.
   previousVelocity.copy(velocity);

@@ -5,8 +5,9 @@ import { BALL_RADIUS, HALF_LENGTH, HALF_WIDTH } from '../world/constants';
  * inFlight: in the air (including small bounces)
  * grounded: touching the sand and still sliding
  * settled:  at rest on the sand
+ * guided:   in a setter's hands for a moment. The set moves it, so physics leaves it alone
  */
-export type BallPhase = 'inFlight' | 'grounded' | 'settled';
+export type BallPhase = 'inFlight' | 'grounded' | 'settled' | 'guided';
 
 /** Which half of the court. The human is on the +Z half, the AI on the -Z half. */
 export type CourtHalf = 'human' | 'ai';
@@ -26,6 +27,13 @@ export interface BallLanding {
   half: CourtHalf;
 }
 
+/** The last time a player played the ball. A new object for every touch, so touches can be told apart. */
+export interface BallTouch {
+  kind: 'receive' | 'set';
+  half: CourtHalf;
+  by: object | null; // the player, only ever compared. null = a debug ball
+}
+
 /**
  * Everything physics knows about the ball. No meshes or rendering in here:
  * the visual just reads this, and gameplay systems can read or modify it.
@@ -40,6 +48,7 @@ export interface BallState {
   netContactCount: number;        // how many separate net touches since the last reset
   landing: BallLanding | null;    // null until the first sand contact
   isOverCourt: boolean;           // live: is the ball above the court area right now
+  lastTouch: BallTouch | null;    // null until a player touches it. Physics ignores this
 }
 
 /**
@@ -61,10 +70,11 @@ export function createBallState(position: Point3, radius: number = BALL_RADIUS):
     netContactCount: 0,
     landing: null,
     isOverCourt: isFootprintOverCourt(position.x, position.z, radius),
+    lastTouch: null,
   };
 }
 
-/** Puts the ball at `position` at rest and clears the landing and net records. Gravity takes over next step. */
+/** Puts the ball at `position` at rest and clears the landing, net and touch records. Gravity takes over next step. */
 export function resetBall(state: BallState, position: Point3): void {
   state.position.set(position.x, position.y, position.z);
   state.velocity.set(0, 0, 0);
@@ -73,6 +83,7 @@ export function resetBall(state: BallState, position: Point3): void {
   state.isTouchingNet = false;
   state.netContactCount = 0;
   state.landing = null;
+  state.lastTouch = null;
   state.isOverCourt = isFootprintOverCourt(position.x, position.z, state.radius);
 }
 

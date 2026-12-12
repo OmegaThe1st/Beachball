@@ -9,7 +9,7 @@ const PANEL_COLORS = [COLORS.ballWhite, COLORS.ballYellow, COLORS.ballBlue];
  * Low-poly beach volleyball: a faceted sphere whose triangles are colored in six wedge panels
  * (white, yellow, blue, repeated). The panels make the spin easy to see.
  */
-export function createBallMesh(radius: number): THREE.Mesh {
+function createBallMesh(radius: number): THREE.Mesh {
   // Few segments = visibly faceted = matches the low-poly style. 12 is divisible by 6 panels.
   const geometry = new THREE.SphereGeometry(radius, 12, 8).toNonIndexed();
 
@@ -44,23 +44,58 @@ export function createBallMesh(radius: number): THREE.Mesh {
   return mesh;
 }
 
+const SQUASH_FADE = 10;    // per second
+const SQUASH_WOBBLE = 34;  // radians per second: it springs back and forth as it recovers
+
 // Reused every frame.
+const UP = new THREE.Vector3(0, 1, 0);
 const spinAxis = new THREE.Vector3();
 const frameRotation = new THREE.Quaternion();
 
-/**
- * Copies the physics state onto the mesh (the "photo of the passport") and spins it.
- * angularVelocity is a vector: its direction is the axis and its length is radians per second,
- * so this frame's rotation is (length * deltaSeconds) radians about that axis.
- */
-export function syncBallVisual(mesh: THREE.Mesh, state: BallState, deltaSeconds: number): void {
-  mesh.position.copy(state.position);
+/** Draws the ball: copies the physics state, spins it, and squashes it for a moment when it is hit. */
+export class BallVisual {
+  /** Turned so its local Y is the squash direction, then scaled. */
+  readonly object = new THREE.Group();
 
-  const spinSpeed = state.angularVelocity.length();
-  if (spinSpeed > 1e-6 && deltaSeconds > 0) {
-    spinAxis.copy(state.angularVelocity).divideScalar(spinSpeed);
-    frameRotation.setFromAxisAngle(spinAxis, spinSpeed * deltaSeconds);
-    // premultiply = rotate about a fixed WORLD axis, not about the mesh's own turned axes.
-    mesh.quaternion.premultiply(frameRotation).normalize();
+  private readonly unturn = new THREE.Group(); // undoes that turn, so the spin below stays in world axes
+  private readonly mesh: THREE.Mesh;
+  private squashAmount = 0;
+  private squashAge = 0;
+
+  constructor(radius: number) {
+    this.mesh = createBallMesh(radius);
+    this.unturn.add(this.mesh);
+    this.object.add(this.unturn);
+  }
+
+  /** Flattens the ball along `direction`. `amount` 0.3 = 30% flatter at first. */
+  squash(direction: THREE.Vector3, amount: number): void {
+    this.object.quaternion.setFromUnitVectors(UP, spinAxis.copy(direction).normalize());
+    this.unturn.quaternion.copy(this.object.quaternion).invert();
+    this.squashAmount = amount;
+    this.squashAge = 0;
+    this.applySquash();
+  }
+
+  update(state: BallState, deltaSeconds: number): void {
+    this.object.position.copy(state.position);
+    this.squashAge += deltaSeconds;
+    this.applySquash();
+
+    // angularVelocity is a vector: its direction is the axis and its length is radians per second,
+    // so this frame's rotation is (length * deltaSeconds) radians about that axis.
+    const spinSpeed = state.angularVelocity.length();
+    if (spinSpeed > 1e-6 && deltaSeconds > 0) {
+      spinAxis.copy(state.angularVelocity).divideScalar(spinSpeed);
+      frameRotation.setFromAxisAngle(spinAxis, spinSpeed * deltaSeconds);
+      // premultiply = rotate about a fixed WORLD axis, not about the mesh's own turned axes.
+      this.mesh.quaternion.premultiply(frameRotation).normalize();
+    }
+  }
+
+  private applySquash(): void {
+    const flatten =
+      this.squashAmount * Math.exp(-SQUASH_FADE * this.squashAge) * Math.cos(SQUASH_WOBBLE * this.squashAge);
+    this.object.scale.set(1 + flatten / 2, 1 - flatten, 1 + flatten / 2); // bulges sideways as it flattens
   }
 }

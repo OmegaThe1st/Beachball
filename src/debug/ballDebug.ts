@@ -3,6 +3,8 @@
 // They use their own key listener, separate from the gameplay input (src/input/keyboard.ts).
 
 import { GameClock } from '../core/gameClock';
+import { RECEIVE } from '../gameplay/actionConfig';
+import { flightSeconds, velocityToArrive } from '../gameplay/launchSolver';
 import { BallState, Point3, launchBall, resetBall } from '../physics/ballState';
 
 // Preset speeds were tuned for GRAVITY = 14 and BALL_RADIUS = 0.15 (src/world/constants.ts). If you change either,
@@ -27,6 +29,17 @@ const PRESETS: DebugPreset[] = [
   { key: 'Digit6', label: 'Out of bounds (past sideline)', from: LAUNCH_POINT, velocity: { x: 4.5, y: 8, z: -3 }, spin: { x: 4, y: 6, z: -4 } },
 ];
 
+/** Repeatable balls from the opponent's side, for practising the receive. `to` is where they land. */
+const FEEDS = [
+  { key: 'Digit7', label: 'Easy ball to the middle', from: { x: 0, y: 2.6, z: -6 }, to: { x: 0, y: 0.15, z: 5 }, seconds: 1.5 },
+  { key: 'Digit8', label: 'Deep serve to the left', from: { x: -1, y: 2.6, z: -8 }, to: { x: -2.2, y: 0.15, z: 6 }, seconds: 1.4 },
+  { key: 'Digit9', label: 'Hard serve to the right', from: { x: 1, y: 2.6, z: -8 }, to: { x: 2, y: 0.15, z: 5.5 }, seconds: 1 },
+];
+const FEED_SPIN: Point3 = { x: 6, y: 0, z: 0 };
+
+/** Where the pretend teammate stands when passing to the setter (keys V and B). */
+const PASS_FROM: Point3 = { x: 1.5, y: 0.8, z: 5.5 };
+
 type Vec3Tuple = [number, number, number];
 
 /** What you can type in the browser console: ballDebug.launch({ velocity: [x, y, z], spin: [x, y, z] }) */
@@ -43,16 +56,36 @@ export function installBallDebug(state: BallState, clock: GameClock): void {
     launchBall(state, velocity, spin);
   };
 
+  const passToSetter = (to: Point3, apex: number): void => {
+    launchFrom(PASS_FROM, velocityToArrive(PASS_FROM, to, flightSeconds(PASS_FROM.y, apex, to.y)), FEED_SPIN);
+    state.lastTouch = { kind: 'receive', half: 'human', by: null };
+  };
+
   window.addEventListener('keydown', (event) => {
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return; // leave browser shortcuts alone
 
     if (event.code === 'KeyR') {
       resetBall(state, LAUNCH_POINT);
+    } else if (event.code === 'KeyV') {
+      const { x, height, netDistance } = RECEIVE.target;
+      passToSetter({ x, y: height, z: netDistance }, RECEIVE.apexHeight.best);
+    } else if (event.code === 'KeyB') {
+      const to = { x: Math.random() * 4 - 2, y: RECEIVE.target.height, z: 1 + Math.random() * 3 };
+      passToSetter(to, 3.2 + Math.random() * 1.2);
     } else if (event.code === 'KeyT') {
       clock.timeScale = clock.timeScale === 1 ? SLOW_MOTION_SCALE : 1;
     } else {
       const preset = PRESETS.find((candidate) => candidate.key === event.code);
       if (preset) launchFrom(preset.from, preset.velocity, preset.spin);
+
+      const feed = FEEDS.find((candidate) => candidate.key === event.code);
+      if (feed) launchFrom(feed.from, velocityToArrive(feed.from, feed.to, feed.seconds), FEED_SPIN);
+
+      if (event.code === 'Digit0') {
+        const from = { x: Math.random() * 4 - 2, y: 2.6, z: -8 };
+        const to = { x: Math.random() * 6 - 3, y: 0.15, z: 3.5 + Math.random() * 3.5 };
+        launchFrom(from, velocityToArrive(from, to, 1.1 + Math.random() * 0.7), FEED_SPIN);
+      }
     }
   });
 
@@ -74,6 +107,10 @@ export function installBallDebug(state: BallState, clock: GameClock): void {
   const helpText = [
     'BALL DEBUG (temporary)',
     ...PRESETS.map((preset) => `${preset.key.replace('Digit', '')}  ${preset.label}`),
+    ...FEEDS.map((feed) => `${feed.key.replace('Digit', '')}  ${feed.label}`),
+    '0  Random serve',
+    'V  Teammate pass to the setter',
+    'B  Teammate pass, off target',
     'R  Reset to launch point',
     'T  Toggle slow motion (everything)',
     'Console: ballDebug.launch({ velocity: [x,y,z], spin: [x,y,z] })',

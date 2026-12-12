@@ -4,7 +4,7 @@ import { KeyboardInput } from './keyboard';
 
 /** Which key gives which command. The same key can mean different things to a setter and a spiker. */
 const KEY_BINDINGS: Record<PlayerRole, Record<string, ActionCommand>> = {
-  setter: { Space: 'receive', KeyJ: 'setLeft', KeyL: 'setRight', KeyK: 'cycleTempo' },
+  setter: { Space: 'receive', KeyJ: 'cyclePosition', KeyK: 'cycleTempo' },
   spiker: { Space: 'receive', KeyJ: 'spike' },
 };
 

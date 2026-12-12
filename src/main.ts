@@ -6,10 +6,15 @@ import { createCourt } from './world/court';
 import { PlayerVisual } from './entities/player';
 import { KeyboardInput } from './input/keyboard';
 import { HumanController } from './input/humanController';
-import { createPlayerState } from './gameplay/playerState';
+import { updatePlayerActions } from './gameplay/playerActions';
+import { ContactEvent, PlayerState, createPlayerState } from './gameplay/playerState';
 import { updatePlayerMovement } from './systems/playerMovement';
 import { updatePlayerFacing } from './systems/playerFacing';
-import { createBallMesh, syncBallVisual } from './entities/ball';
+import { BallVisual } from './entities/ball';
+import { ContactEffects } from './effects/contactEffects';
+import { LandingMarker } from './effects/landingMarker';
+import { ContactPopup } from './ui/contactPopup';
+import { SetChoicePanel } from './ui/setChoicePanel';
 import { createBallState } from './physics/ballState';
 import { stepBall } from './physics/ballPhysics';
 import { installBallDebug } from './debug/ballDebug';
@@ -29,7 +34,7 @@ scene.add(createCourt());
 
 // Players: the state (the "passport") is what the game uses, the visual (the "photo") only draws it.
 // Nobody gives the opponent commands yet, so it stands still and watches the ball.
-const human = createPlayerState('human', 'spiker', 0, HUMAN_START_Z);
+const human = createPlayerState('human', 'setter', 0, HUMAN_START_Z);
 const opponent = createPlayerState('ai', 'spiker', 0, AI_START_Z);
 const players = [
   { state: human, visual: new PlayerVisual(COLORS.human) },
@@ -37,11 +42,28 @@ const players = [
 ];
 for (const { visual } of players) scene.add(visual.object);
 
-// Ball: physics state and a separate mesh that only reads it.
+// Ball: physics state and a separate visual that only reads it.
 // It starts above the human's half and simply drops, so you can see gravity and settling on load.
 const ballState = createBallState({ x: 0, y: 1.5, z: 6 }, BALL_RADIUS);
-const ballMesh = createBallMesh(BALL_RADIUS);
-scene.add(ballMesh);
+const ballVisual = new BallVisual(BALL_RADIUS);
+const landingMarker = new LandingMarker();
+const contactEffects = new ContactEffects();
+const contactPopup = new ContactPopup(container);
+const setChoicePanel = new SetChoicePanel();
+scene.add(ballVisual.object, landingMarker.object, contactEffects.object);
+
+/** Everything the player sees and feels when the ball is hit. Cleaner contacts hit harder; a set is soft. */
+function showContact(player: PlayerState, contact: ContactEvent): void {
+  contactPopup.show(contact);
+  if (contact.kind === 'set') {
+    ballVisual.squash(ballState.velocity, 0.12);
+    return;
+  }
+  clock.hold(0.02 + 0.035 * contact.quality);
+  ballVisual.squash(ballState.velocity, 0.2 + 0.2 * contact.quality);
+  contactEffects.flash(contact.position, contact.quality);
+  contactEffects.kickSand(player.position, contact.quality);
+}
 
 const input = new KeyboardInput();
 const humanController = new HumanController(human, input);
@@ -68,14 +90,20 @@ startGameLoop(
     // and the visuals copy the result.
     humanController.update();
     for (const { state } of players) {
+      const contact = updatePlayerActions(state, ballState, deltaSeconds);
+      if (contact) showContact(state, contact);
       updatePlayerMovement(state, deltaSeconds);
       updatePlayerFacing(state, ballState, deltaSeconds);
     }
     stepBall(ballState, deltaSeconds);
 
     for (const { state, visual } of players) visual.update(state, ballState.position, deltaSeconds);
-    syncBallVisual(ballMesh, ballState, deltaSeconds);
+    ballVisual.update(ballState, deltaSeconds);
+    landingMarker.update(ballState, human, deltaSeconds);
     gameCamera.update(human, ballState, deltaSeconds);
+    contactEffects.update(gameCamera.camera, deltaSeconds);
+    contactPopup.update(gameCamera.camera, deltaSeconds);
+    setChoicePanel.update(human, deltaSeconds);
 
     for (const { state } of players) state.commands.endFrame(deltaSeconds);
     input.endFrame(); // clear "just pressed / just released" for the next frame

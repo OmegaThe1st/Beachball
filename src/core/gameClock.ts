@@ -9,9 +9,18 @@ export class GameClock {
   /** Game seconds since the page loaded. */
   time = 0;
 
+  private holdRemaining = 0; // real seconds
+
+  /** Freezes the whole game for a moment (a few hundredths of a second), so an impact registers. */
+  hold(realSeconds: number): void {
+    this.holdRemaining = Math.max(this.holdRemaining, realSeconds);
+  }
+
   /** Turns a frame's real seconds into game seconds and advances `time`. */
   tick(realDeltaSeconds: number): number {
-    const deltaSeconds = realDeltaSeconds * this.timeScale;
+    const held = Math.min(this.holdRemaining, realDeltaSeconds);
+    this.holdRemaining -= held;
+    const deltaSeconds = (realDeltaSeconds - held) * this.timeScale;
     this.time += deltaSeconds;
     return deltaSeconds;
   }

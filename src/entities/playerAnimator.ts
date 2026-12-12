@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PlayerState, forwardOf, wrapAngle, yawToward } from '../gameplay/playerState';
+import { ContactEvent, PlayerState, forwardOf, wrapAngle, yawToward } from '../gameplay/playerState';
 import {
   PLAYER_BRAKE_LEAN_PER_ACCELERATION,
   PLAYER_DECELERATION,
@@ -11,7 +11,7 @@ import {
   PLAYER_MAX_SPEED,
 } from '../world/constants';
 import { Footwork, groundShare } from './footwork';
-import { LEFT, RIGHT, RigPose, SIDES, STANDING_PELVIS_HEIGHT, createRigPose } from './playerRig';
+import { LEFT, RIGHT, RigPose, SIDES, STANDING_PELVIS_HEIGHT, createRigPose, toHandSpace } from './playerRig';
 
 // Standing ready: knees bent, weight forward, hands in front at waist height.
 const READY = { pelvisDrop: 0.13, forwardTilt: 0.3, hand: { x: 0.2, y: -0.34, z: -0.3 } };
@@ -29,6 +29,41 @@ const RUN = {
   armRise: 0.13,    // the hand comes up as it swings forward
 };
 
+// Receiving: hips low, chest over the knees, forearms together as a platform.
+const RECEIVE = {
+  pelvisDrop: 0.34,
+  forwardTilt: 0.6,
+  hand: { x: 0.035, y: -0.21, z: -0.46 },
+  inRate: 26,          // per second: the platform snaps out...
+  outRate: 9,          // ...and relaxes more slowly
+  maxReach: 0.6,       // meters the hands can go from their usual place to meet the ball
+  leanPerReach: 0.45,  // radians the chest tips toward an off-center ball, per meter
+  shiftPerReach: 0.3,  // meters the hips follow it, per meter
+  liftHips: 0.13,      // after contact the legs push up...
+  liftHands: 0.2,      // ...and the arms follow through
+  liftRate: 35,        // per second, going up
+  liftFade: 6,         // per second, coming back down
+};
+
+// Setting: hands above the forehead, shaped around the ball. They sink with it and push it out again.
+const SET = {
+  usualForward: 0.34,  // where the ball normally comes, in front of the player
+  forwardTilt: 0.02,   // chest upright
+  hand: { x: 0.13, y: -0.07, z: 0.09 }, // each hand from the ball's center: beside, under and behind it
+  inRate: 9,           // per second: the hands come up in good time...
+  contactRate: 45,     // ...close around the ball at first touch...
+  outRate: 7,          // ...and come down lazily
+  handRate: 28,        // per second: how closely raised hands follow where the ball will arrive
+  maxReach: 0.65,      // meters sideways
+  shiftPerReach: 0.35, // meters the hips go toward an off-center ball, per meter
+  leanPerReach: 0.3,   // radians the chest tips toward it, per meter
+  pelvisDrop: { ready: 0.12, sink: 0.2, push: 0.01 }, // the knees give with the ball, then drive it out
+  pushAfter: 0.09,     // seconds into the contact: the legs start the push, ahead of the arms
+  dropRate: 18,
+  followThrough: 0.22, // seconds the arms stay up after the ball has gone...
+  followRise: 0.12,    // ...rising this much further
+};
+
 const BRAKE_DROP = 0.09;      // the hips sink this much at the hardest stop
 const BLEND_RATE = 13;        // per second: how fast the body moves between standing, running and braking
 const SWING_RATE = 32;        // per second: arms and hips follow the legs this closely, without snapping when a stride restarts
@@ -43,6 +78,12 @@ const UP = new THREE.Vector3(0, 1, 0);
 const axis = new THREE.Vector3();
 const tilt = new THREE.Vector3();
 const targetLean = new THREE.Vector3();
+const chestReach = new THREE.Vector3();
+const unturn = new THREE.Quaternion();
+const platform = new THREE.Vector3();
+const wantedHands = new THREE.Vector3();
+const setReach = new THREE.Vector3();
+const ballInHands = new THREE.Vector3();
 const turn = new THREE.Quaternion();
 
 /**
@@ -58,6 +99,17 @@ export class PlayerAnimator {
   private brakeAmount = 0; // 0 = not slowing down, 1 = stopping hard
   private stride = 0;      // +1 when the left foot is furthest forward, -1 when the right foot is
   private bob = 0;         // meters
+  private receiveAmount = 0; // 0 = not receiving, 1 = platform fully out
+  private liftPush = 0;      // jumps to 1 on contact, then fades...
+  private liftAmount = 0;    // ...and the body follows it without snapping
+  private readonly reach = new THREE.Vector3(); // where the hands go to meet the ball, from their usual place
+  private setAmount = 0;     // 0 = not setting, 1 = hands fully overhead
+  private setDrop = SET.pelvisDrop.ready;
+  private followThrough = 0; // seconds left
+  private isGuiding = false;
+  private readonly setHands = new THREE.Vector3(); // the point the hands are shaped around, from the feet
+  private readonly handLag = new THREE.Vector3();  // how far that was from the ball at first touch; fades out
+  private seenContact: ContactEvent | null = null;
   private breathTime = 0;
   private headYaw = 0;     // relative to the body's facing
   private headPitch = 0;
@@ -75,6 +127,12 @@ export class PlayerAnimator {
     const speed = Math.hypot(velocity.x, velocity.z);
 
     const braking = this.updateLean(velocity, speed, deltaSeconds);
+    const newContact = state.lastContact === this.seenContact ? null : state.lastContact;
+    this.seenContact = state.lastContact;
+    this.updateReceive(state, newContact, deltaSeconds);
+    this.updateSet(state, newContact, lookAt, deltaSeconds);
+    const receive = this.receiveAmount;
+    const set = this.setAmount;
 
     // Hips turn partly into the run. sin(2a) is 0 when running straight forward, sideways or backward,
     // and also turns the right way for a diagonal backpedal.
@@ -82,7 +140,10 @@ export class PlayerAnimator {
     const hipYaw = yaw + 0.5 * Math.sin(2 * travelAngle) * this.runAmount;
 
     const leadFoot = state.handedness === 'right' ? LEFT : RIGHT; // opposite the hitting arm
-    this.footwork.update({ position: state.position, velocity, bodyYaw: yaw, hipYaw, leadFoot }, deltaSeconds);
+    this.footwork.update(
+      { position: state.position, velocity, bodyYaw: yaw, hipYaw, leadFoot, crouch: receive },
+      deltaSeconds,
+    );
     this.footwork.writeTo(pose.feet, state.position);
 
     const blend = 1 - Math.exp(-BLEND_RATE * deltaSeconds);
@@ -101,20 +162,36 @@ export class PlayerAnimator {
     const wantedBob = -Math.cos(4 * Math.PI * (this.footwork.cycle - underBody)) * RUN.bob * run;
     this.bob += (wantedBob - this.bob) * follow;
     const breath = Math.sin(2 * Math.PI * BREATH.perSecond * this.breathTime) * BREATH.height * (1 - run);
-    const drop = THREE.MathUtils.lerp(READY.pelvisDrop, RUN.pelvisDrop, run) + BRAKE_DROP * this.brakeAmount;
+    const moveDrop = THREE.MathUtils.lerp(READY.pelvisDrop, RUN.pelvisDrop, run) + BRAKE_DROP * this.brakeAmount;
+    const receiveDrop = RECEIVE.pelvisDrop - RECEIVE.liftHips * this.liftAmount;
+    const drop = THREE.MathUtils.lerp(THREE.MathUtils.lerp(moveDrop, receiveDrop, receive), this.setDrop, set);
     pose.pelvis
       .set(0, STANDING_PELVIS_HEIGHT - drop + this.bob + breath, 0)
       .addScaledVector(this.lean, HIP_SHIFT);
+    pose.pelvis.x += this.reach.x * RECEIVE.shiftPerReach * receive;
+    pose.pelvis.z += this.reach.z * RECEIVE.shiftPerReach * receive;
+    const forward = forwardOf(yaw);
+    setReach.set(this.setHands.x - forward.x * SET.usualForward, 0, this.setHands.z - forward.z * SET.usualForward);
+    pose.pelvis.addScaledVector(setReach, SET.shiftPerReach * set);
     tilt.copy(this.lean).multiplyScalar(0.5);
     setTiltedYaw(pose.pelvisRotation, tilt, hipYaw - RUN.hipTwist * stride);
 
     // Chest: the lean, plus a forward tilt in the direction the player faces.
-    const forward = forwardOf(yaw);
-    const forwardTilt = THREE.MathUtils.lerp(READY.forwardTilt, RUN.forwardTilt, run);
+    const moveTilt = THREE.MathUtils.lerp(READY.forwardTilt, RUN.forwardTilt, run);
+    const lowTilt = THREE.MathUtils.lerp(moveTilt, RECEIVE.forwardTilt, receive);
+    const forwardTilt = THREE.MathUtils.lerp(lowTilt, SET.forwardTilt, set);
     tilt.set(forward.x, 0, forward.z).multiplyScalar(forwardTilt).add(this.lean);
+    tilt.x += this.reach.x * RECEIVE.leanPerReach * receive;
+    tilt.z += this.reach.z * RECEIVE.leanPerReach * receive;
+    tilt.addScaledVector(setReach, SET.leanPerReach * set);
     setTiltedYaw(pose.chestRotation, tilt, yaw + RUN.chestTwist * stride);
 
-    // Hands: each swings against the foot on its own side.
+    // Hands: each swings against the foot on its own side. When receiving, both go to the platform;
+    // when setting, both go around the ball.
+    unturn.copy(pose.chestRotation).invert();
+    chestReach.copy(this.reach).applyQuaternion(unturn);
+    toHandSpace(pose, this.setHands, ballInHands);
+    pose.elbowsForward = set;
     for (const index of [LEFT, RIGHT]) {
       const side = SIDES[index];
       const swing = side * stride; // +1 = fully forward
@@ -123,9 +200,78 @@ export class PlayerAnimator {
         THREE.MathUtils.lerp(READY.hand.y, RUN.hand.y, run) + RUN.armRise * swing,
         THREE.MathUtils.lerp(READY.hand.z, RUN.hand.z, run) - RUN.armSwing * swing,
       );
+      platform
+        .set(side * RECEIVE.hand.x, RECEIVE.hand.y + RECEIVE.liftHands * this.liftAmount, RECEIVE.hand.z)
+        .add(chestReach);
+      pose.hands[index].lerp(platform, receive);
+      platform.set(side * SET.hand.x, SET.hand.y, SET.hand.z).add(ballInHands);
+      pose.hands[index].lerp(platform, set);
     }
 
     this.updateHead(state, lookAt, deltaSeconds);
+  }
+
+  /** Fades the receive pose in and out, and steers the hands toward the ball. */
+  private updateReceive(state: PlayerState, newContact: ContactEvent | null, deltaSeconds: number): void {
+    const { action } = state;
+    const isOut = action.kind === 'receive';
+    const rate = isOut ? RECEIVE.inRate : RECEIVE.outRate;
+    this.receiveAmount += ((isOut ? 1 : 0) - this.receiveAmount) * (1 - Math.exp(-rate * deltaSeconds));
+
+    if (isOut) {
+      targetLean.copy(action.reach).clampLength(0, RECEIVE.maxReach);
+      // With the platform still folded away there is nothing to blend from, so go straight there.
+      const share = this.receiveAmount < 0.5 ? 1 : 1 - Math.exp(-RECEIVE.inRate * deltaSeconds);
+      this.reach.lerp(targetLean, share);
+    }
+
+    if (newContact?.kind === 'receive') {
+      this.receiveAmount = Math.max(this.receiveAmount, 0.75); // a last-instant press still shows a platform
+      this.liftPush = 1;
+    }
+    this.liftAmount += (this.liftPush - this.liftAmount) * (1 - Math.exp(-RECEIVE.liftRate * deltaSeconds));
+    this.liftPush *= Math.exp(-RECEIVE.liftFade * deltaSeconds);
+  }
+
+  /** Raises the hands to where the pass will arrive, keeps them on the ball while they guide it, then follows through. */
+  private updateSet(
+    state: PlayerState,
+    newContact: ContactEvent | null,
+    ball: THREE.Vector3,
+    deltaSeconds: number,
+  ): void {
+    const { action } = state;
+    const wasGuiding = this.isGuiding;
+    const guidedFor = action.kind === 'set' && action.phase === 'contact' ? action.elapsed : null;
+    this.isGuiding = guidedFor !== null;
+    this.followThrough = Math.max(this.followThrough - deltaSeconds, 0);
+    let wantedDrop = SET.pelvisDrop.ready;
+
+    if (newContact?.kind === 'set') {
+      this.followThrough = SET.followThrough;
+      this.setHands.subVectors(newContact.position, state.position);
+    }
+    if (guidedFor !== null) {
+      wantedHands.subVectors(ball, state.position);
+      // The hands may be slightly off when the ball arrives. They close that gap instead of jumping.
+      if (!wasGuiding) this.handLag.subVectors(this.setHands, wantedHands).multiplyScalar(this.setAmount);
+      this.handLag.multiplyScalar(Math.exp(-SET.contactRate * deltaSeconds));
+      this.setHands.addVectors(wantedHands, this.handLag);
+      wantedDrop = guidedFor < SET.pushAfter ? SET.pelvisDrop.sink : SET.pelvisDrop.push;
+    } else if (action.kind === 'set') {
+      wantedHands.copy(action.meet).setY(0).clampLength(0, SET.maxReach + SET.usualForward).setY(action.meet.y);
+      // With the hands still down there is nothing to blend from, so go straight there.
+      const share = this.setAmount < 0.05 ? 1 : 1 - Math.exp(-SET.handRate * deltaSeconds);
+      this.setHands.lerp(wantedHands, share);
+    } else if (this.followThrough > 0) {
+      this.setHands.y += (SET.followRise / SET.followThrough) * deltaSeconds;
+      wantedDrop = SET.pelvisDrop.push;
+    }
+
+    const isUp = action.kind === 'set' || this.followThrough > 0;
+    const rate = this.isGuiding ? SET.contactRate : isUp ? SET.inRate : SET.outRate;
+    this.setAmount += ((isUp ? 1 : 0) - this.setAmount) * (1 - Math.exp(-rate * deltaSeconds));
+    this.setDrop += (wantedDrop - this.setDrop) * (1 - Math.exp(-SET.dropRate * deltaSeconds));
   }
 
   /**

@@ -18,7 +18,7 @@ export function installPlayerDebug(player: PlayerState, clock: GameClock): void 
   document.body.appendChild(overlay);
 
   const KEYS = {
-    setter: 'Space receive, J/L position, K tempo',
+    setter: 'Space receive, J position, K tempo',
     spiker: 'Space receive, J spike',
   };
 
@@ -26,6 +26,15 @@ export function installPlayerDebug(player: PlayerState, clock: GameClock): void 
     const waiting = player.commands.waiting
       .map(({ command, age }) => `${command} (${Math.round(age * 1000)} ms)`)
       .join(', ');
+    const { lastContact } = player;
+    const percent = (value: number): string => `${Math.round(value * 100)}%`;
+    const contactText = lastContact
+      ? `${percent(lastContact.quality)} ${lastContact.verdict}\n` +
+        `  positioning ${percent(lastContact.positioning)}\n` +
+        (lastContact.kind === 'receive'
+          ? `  timing ${percent(lastContact.timing)} (pressed ${Math.round(lastContact.lead * 1000)} ms before)`
+          : '')
+      : '-';
     overlay.textContent =
       'PLAYER DEBUG (temporary)\n' +
       'WASD  Move\n' +
@@ -36,8 +45,10 @@ export function installPlayerDebug(player: PlayerState, clock: GameClock): void 
       `keys:   ${KEYS[player.role]}\n` +
       `speed:  ${player.velocity.length().toFixed(2)} m/s\n` +
       `facing: ${Math.round((player.yaw * 180) / Math.PI) || 0} deg\n` +
+      `action: ${player.action.kind}\n` +
       `clock:  ${clock.time.toFixed(1)} s\n` +
-      `queued: ${waiting || '-'}`;
+      `queued: ${waiting || '-'}\n` +
+      `last ${lastContact?.kind ?? 'contact'}: ${contactText}`;
     requestAnimationFrame(refresh);
   };
   requestAnimationFrame(refresh);

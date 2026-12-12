@@ -14,6 +14,7 @@ const PUSH_OFF_TOE_DOWN = 0.6;                   // radians
 // Standing.
 const STAND_HALF_WIDTH = 0.21;
 const STAND_STAGGER = 0.08;       // one foot this far ahead of center, the other this far behind
+const CROUCH_EXTRA_WIDTH = 0.16;  // each foot goes this much wider in a full crouch
 const STAND_TOE_OUT = 0.2;        // radians
 const STEP_SECONDS = 0.16;
 const STEP_LIFT = 0.07;
@@ -46,6 +47,7 @@ export interface FootworkInput {
   bodyYaw: number;  // where the player faces
   hipYaw: number;   // where the hips point, turned partly into the run
   leadFoot: number; // LEFT or RIGHT: the one in front when standing
+  crouch: number;   // 0 = normal stance, 1 = as wide and low as it gets
 }
 
 // Reused every frame.
@@ -174,7 +176,7 @@ function startStep(foot: Foot): void {
 function standingPosition(index: number, input: FootworkInput, out: THREE.Vector3): THREE.Vector3 {
   const forward = forwardOf(input.bodyYaw);
   const right = forwardOf(input.bodyYaw - Math.PI / 2);
-  const sideways = SIDES[index] * STAND_HALF_WIDTH;
+  const sideways = SIDES[index] * (STAND_HALF_WIDTH + CROUCH_EXTRA_WIDTH * input.crouch);
   const ahead = index === input.leadFoot ? STAND_STAGGER : -STAND_STAGGER;
   return out.set(
     input.position.x + right.x * sideways + forward.x * ahead,

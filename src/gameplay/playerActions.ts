@@ -1,0 +1,31 @@
+import { BallState } from '../physics/ballState';
+import { RECEIVE, SET } from './actionConfig';
+import { ContactEvent, PlayerState } from './playerState';
+import { tryStartReceive, updateReceive } from './receive';
+import { tryStartSet, updateSet, updateSetChoice } from './set';
+
+/**
+ * Runs a player's actions for one frame: starts one if the player is free and has reason to, and
+ * advances the one in progress. Returns the ball contact, if there was one, for effects to react to.
+ */
+export function updatePlayerActions(player: PlayerState, ball: BallState, deltaSeconds: number): ContactEvent | null {
+  player.touchLockout = Math.max(0, player.touchLockout - deltaSeconds);
+
+  if (player.action.kind === 'recover') {
+    player.action.remaining -= deltaSeconds;
+    if (player.action.remaining <= 0) player.action = { kind: 'free' };
+  }
+  updateSetChoice(player, ball);
+  if (player.action.kind === 'free' && !tryStartReceive(player)) tryStartSet(player, ball);
+
+  const contact = updateReceive(player, ball, deltaSeconds) ?? updateSet(player, ball, deltaSeconds);
+
+  player.movementScale = movementScaleOf(player);
+  return contact;
+}
+
+function movementScaleOf({ action }: PlayerState): number {
+  if (action.kind === 'free') return 1;
+  if (action.kind === 'set') return SET.movementScale[action.phase];
+  return RECEIVE.movementScale;
+}

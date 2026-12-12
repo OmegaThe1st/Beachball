@@ -27,10 +27,10 @@ const tangentVelocity = new THREE.Vector3();
 
 /**
  * Advances the ball by `deltaSeconds`. Safe to call every frame with any delta.
- * Settled balls do nothing until something launches or resets them.
+ * Settled and guided balls do nothing until something launches or resets them.
  */
 export function stepBall(state: BallState, deltaSeconds: number): void {
-  if (deltaSeconds <= 0 || isSettled(state)) return;
+  if (deltaSeconds <= 0 || isSettled(state) || state.phase === 'guided') return;
 
   // Split the frame into equal substeps (see chooseSubstepCount) and run the physics on each.
   const stepCount = chooseSubstepCount(state, deltaSeconds);
