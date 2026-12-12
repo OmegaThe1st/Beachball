@@ -19,8 +19,16 @@ const MAX_NET_DISTANCE = HALF_LENGTH - PLAYER_RADIUS;
 const wantedVelocity = new THREE.Vector3();
 const previousVelocity = new THREE.Vector3();
 
-/** Moves a player across the sand according to their commands. Works for either half. */
+/**
+ * Moves a player across the sand according to their commands. Works for either half.
+ * A spike moves the player itself (gameplay/spike.ts), so then only the limits apply.
+ */
 export function updatePlayerMovement(player: PlayerState, deltaSeconds: number): void {
+  if (player.action.kind !== 'spike') steer(player, deltaSeconds);
+  keepInsideOwnHalf(player);
+}
+
+function steer(player: PlayerState, deltaSeconds: number): void {
   const { commands, position, velocity } = player;
 
   // 1. The velocity we want. Limited to length 1 so diagonals are not faster.
@@ -35,8 +43,6 @@ export function updatePlayerMovement(player: PlayerState, deltaSeconds: number):
 
   // 3. Move. The average of the old and new velocity keeps distances the same at any frame rate.
   position.addScaledVector(previousVelocity.add(velocity), 0.5 * deltaSeconds);
-
-  keepInsideOwnHalf(player);
 }
 
 /**

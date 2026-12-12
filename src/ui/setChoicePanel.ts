@@ -3,9 +3,13 @@ import { PlayerState } from '../gameplay/playerState';
 
 const LINGER_SECONDS = 0.5; // stays this long after the ball left the hands, showing what was chosen
 
-/** Shows the setter's current choice while a pass is in the air. It says what, never when. */
+/**
+ * Shows the setter's current choice while a pass is in the air. It says what, never when.
+ * A spiker sees their teammate's choice, without the keys.
+ */
 export class SetChoicePanel {
   private readonly element = document.createElement('div');
+  private readonly keys: HTMLElement[] = [];
   private readonly positions = this.addRow('J', SET_POSITIONS);
   private readonly tempos = this.addRow('K', SET_TEMPOS);
   private sinceChoice = LINGER_SECONDS;
@@ -18,10 +22,11 @@ export class SetChoicePanel {
   }
 
   update(player: PlayerState, deltaSeconds: number): void {
-    const { setChoice } = player;
+    const setChoice = player.setChoice ?? player.teammate?.setChoice;
     this.sinceChoice = setChoice ? 0 : this.sinceChoice + deltaSeconds;
     this.element.style.opacity = this.sinceChoice < LINGER_SECONDS ? '1' : '0';
     if (!setChoice) return;
+    for (const key of this.keys) key.style.opacity = player.setChoice ? '1' : '0';
     highlight(this.positions, SET_POSITIONS.indexOf(setChoice.position));
     highlight(this.tempos, SET_TEMPOS.indexOf(setChoice.tempo));
   }
@@ -38,6 +43,7 @@ export class SetChoicePanel {
     });
     row.append(...cells);
     this.element.append(row);
+    this.keys.push(cells[0]);
     return cells.slice(1);
   }
 }

@@ -3,6 +3,7 @@ import { RECEIVE, SET } from './actionConfig';
 import { ContactEvent, PlayerState } from './playerState';
 import { tryStartReceive, updateReceive } from './receive';
 import { tryStartSet, updateSet, updateSetChoice } from './set';
+import { tryStartSpike, updateSpike } from './spike';
 
 /**
  * Runs a player's actions for one frame: starts one if the player is free and has reason to, and
@@ -16,8 +17,11 @@ export function updatePlayerActions(player: PlayerState, ball: BallState, deltaS
     if (player.action.remaining <= 0) player.action = { kind: 'free' };
   }
   updateSetChoice(player, ball);
-  if (player.action.kind === 'free' && !tryStartReceive(player)) tryStartSet(player, ball);
+  if (player.action.kind === 'free' && !tryStartSpike(player, ball) && !tryStartReceive(player)) {
+    tryStartSet(player, ball);
+  }
 
+  updateSpike(player, deltaSeconds);
   const contact = updateReceive(player, ball, deltaSeconds) ?? updateSet(player, ball, deltaSeconds);
 
   player.movementScale = movementScaleOf(player);
@@ -27,5 +31,6 @@ export function updatePlayerActions(player: PlayerState, ball: BallState, deltaS
 function movementScaleOf({ action }: PlayerState): number {
   if (action.kind === 'free') return 1;
   if (action.kind === 'set') return SET.movementScale[action.phase];
+  if (action.kind === 'spike') return 0; // it moves the player itself
   return RECEIVE.movementScale;
 }

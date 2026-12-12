@@ -7,7 +7,10 @@ import { PlayerState, setRole } from '../gameplay/playerState';
 export function installPlayerDebug(player: PlayerState, clock: GameClock): void {
   window.addEventListener('keydown', (event) => {
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.code === 'KeyP') setRole(player, player.role === 'setter' ? 'spiker' : 'setter');
+    if (event.code !== 'KeyP') return;
+    const previous = player.role;
+    setRole(player, previous === 'setter' ? 'spiker' : 'setter');
+    if (player.teammate) setRole(player.teammate, previous); // a team always has one of each
   });
 
   const overlay = document.createElement('pre');

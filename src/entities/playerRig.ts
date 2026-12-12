@@ -42,6 +42,7 @@ export interface RigPose {
   feet: [FootPose, FootPose];
   hands: [THREE.Vector3, THREE.Vector3];
   elbowsForward: number; // 0 = elbows go out, down and back. 1 = out and forward, for hands overhead
+  elbowsUp: [number, number]; // 1 = elbow out to the side at shoulder height, for a cocked hitting arm
 }
 
 export function createRigPose(): RigPose {
@@ -54,6 +55,7 @@ export function createRigPose(): RigPose {
     feet: [foot(), foot()],
     hands: [new THREE.Vector3(), new THREE.Vector3()],
     elbowsForward: 0,
+    elbowsUp: [0, 0],
   };
 }
 
@@ -89,6 +91,7 @@ const start = new THREE.Vector3();
 const target = new THREE.Vector3();
 const bendToward = new THREE.Vector3();
 const overheadElbow = new THREE.Vector3();
+const cockedElbow = new THREE.Vector3();
 const joint = new THREE.Vector3();
 const end = new THREE.Vector3();
 const direction = new THREE.Vector3();
@@ -161,6 +164,7 @@ export class PlayerRig {
     bendToward
       .set(side * 0.45, -0.6, 0.8)
       .lerp(overheadElbow.set(side * 0.8, -0.3, -0.6), pose.elbowsForward)
+      .lerp(cockedElbow.set(side * 0.9, 0.25, 0.5), pose.elbowsUp[index])
       .applyQuaternion(pose.chestRotation);
     solveLimb(start, target, UPPER_ARM, FOREARM, bendToward, joint, end);
 

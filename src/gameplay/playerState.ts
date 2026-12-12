@@ -25,12 +25,35 @@ export interface SetChoice {
   tempo: SetTempo;
 }
 
+/** A moment of the approach the body passes through. `at` is in seconds since the approach began. */
+export interface ApproachPoint {
+  at: number;
+  position: THREE.Vector3;
+  velocity: THREE.Vector3;
+}
+
+/**
+ * The automatic approach and jump toward the set that was chosen when the spiker pressed.
+ * `groundSeconds` after the start the feet leave the sand, at `takeoff`.
+ */
+export interface SpikeAction {
+  kind: 'spike';
+  position: SetPosition;
+  tempo: SetTempo;
+  elapsed: number;
+  groundSeconds: number;
+  /** Where it began, the end of the slow first step, the plant, and the takeoff. */
+  path: [ApproachPoint, ApproachPoint, ApproachPoint, ApproachPoint];
+  takeoff: THREE.Vector3;
+}
+
 /** What a player is doing. One thing at a time. */
 export type PlayerAction =
   | { kind: 'free' }
   /** Platform out. `reach` is where the ball will meet it, measured from the platform's usual place. */
   | { kind: 'receive'; elapsed: number; reach: THREE.Vector3 }
   | SetAction
+  | SpikeAction
   | { kind: 'recover'; remaining: number };
 
 /** The one-word summary of a contact: how good it was or, if it was poor, the main reason. */
@@ -62,15 +85,17 @@ export interface ContactEvent {
  * it, so leaning and animation can never change where the player really is.
  */
 export interface PlayerState {
-  position: THREE.Vector3; // the point on the sand between the feet
-  velocity: THREE.Vector3; // meters per second
+  position: THREE.Vector3; // between the feet. y is above 0 only during a jump
+  velocity: THREE.Vector3; // meters per second over the sand. y is always 0, even in a jump
   yaw: number;             // facing, in radians. See forwardOf
   half: CourtHalf;
   role: PlayerRole;
   handedness: Handedness;  // the hitting arm
   commands: PlayerCommands;
   action: PlayerAction;
+  teammate: PlayerState | null;
   setChoice: SetChoice | null; // only while this player can set the ball
+  lastSet: { touch: BallTouch; choice: SetChoice } | null; // the set this player last made
   movementScale: number;   // 1 = full speed. Actions lower it while they hold the player
   touchLockout: number;    // seconds until this player may touch the ball again
   lastContact: ContactEvent | null;
@@ -86,7 +111,9 @@ export function createPlayerState(half: CourtHalf, role: PlayerRole, x: number, 
     handedness: 'right',
     commands: new PlayerCommands(),
     action: { kind: 'free' },
+    teammate: null,
     setChoice: null,
+    lastSet: null,
     movementScale: 1,
     touchLockout: 0,
     lastContact: null,

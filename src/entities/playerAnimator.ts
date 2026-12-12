@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ContactEvent, PlayerState, forwardOf, wrapAngle, yawToward } from '../gameplay/playerState';
+import { ContactEvent, PlayerState, forwardOf, wrapAngle, yawToNet, yawToward } from '../gameplay/playerState';
 import {
   PLAYER_BRAKE_LEAN_PER_ACCELERATION,
   PLAYER_DECELERATION,
@@ -10,7 +10,9 @@ import {
   PLAYER_MAX_LEAN,
   PLAYER_MAX_SPEED,
 } from '../world/constants';
+import { AIR_SECONDS, secondsSinceTakeoff } from '../gameplay/spike';
 import { Footwork, groundShare } from './footwork';
+import { Keyframe, sampleKeyframes } from './keyframes';
 import { LEFT, RIGHT, RigPose, SIDES, STANDING_PELVIS_HEIGHT, createRigPose, toHandSpace } from './playerRig';
 
 // Standing ready: knees bent, weight forward, hands in front at waist height.
@@ -64,6 +66,32 @@ const SET = {
   followRise: 0.12,    // ...rising this much further
 };
 
+// Spiking, in seconds from takeoff (the top of the jump is at 0.38 and the landing at 0.76). The arms
+// drift forward in the slow first step and sweep far back in the gathering stride. That loaded pose is
+// held for a moment, then everything fires at once: the arms whip through as the legs drive up. Then the body arches with the
+// hitting elbow high and the other arm pointing at the ball. Hands are measured like READY's, with
+// positive x = outward. `twist` turns the chest toward the hitting side.
+type SpikeName =
+  | 'drop' | 'tilt' | 'twist' | 'hipsForward' | 'elbowUp'
+  | 'hitX' | 'hitY' | 'hitZ' | 'otherX' | 'otherY' | 'otherZ';
+const SPIKE_KEYS: readonly Keyframe<SpikeName>[] = [
+  { at: -0.6, drop: 0.12, tilt: 0.26, twist: 0, hipsForward: 0, elbowUp: 0, hitX: 0.22, hitY: -0.38, hitZ: -0.2, otherX: 0.22, otherY: -0.38, otherZ: -0.2 },
+  { at: -0.42, drop: 0.14, tilt: 0.36, twist: 0, hipsForward: 0, elbowUp: 0, hitX: 0.22, hitY: -0.26, hitZ: -0.4, otherX: 0.22, otherY: -0.26, otherZ: -0.4 },
+  { at: -0.22, drop: 0.32, tilt: 0.6, twist: 0.2, hipsForward: 0, elbowUp: 0, hitX: 0.3, hitY: -0.14, hitZ: 0.5, otherX: 0.3, otherY: -0.14, otherZ: 0.5 },
+  { at: -0.15, drop: 0.39, tilt: 0.56, twist: 0.3, hipsForward: 0, elbowUp: 0, hitX: 0.3, hitY: -0.2, hitZ: 0.47, otherX: 0.3, otherY: -0.2, otherZ: 0.47 },
+  { at: -0.08, drop: 0.36, tilt: 0.36, twist: 0.3, hipsForward: 0, elbowUp: 0, hitX: 0.27, hitY: -0.5, hitZ: 0.05, otherX: 0.27, otherY: -0.5, otherZ: 0.02 },
+  { at: 0, drop: -0.05, tilt: 0.02, twist: 0.3, hipsForward: 0.02, elbowUp: 0, hitX: 0.25, hitY: 0, hitZ: -0.48, otherX: 0.2, otherY: 0.1, otherZ: -0.5 },
+  { at: 0.15, drop: -0.04, tilt: -0.12, twist: 0.5, hipsForward: 0.06, elbowUp: 0.7, hitX: 0.34, hitY: 0.26, hitZ: -0.12, otherX: 0.18, otherY: 0.5, otherZ: -0.2 },
+  { at: 0.3, drop: -0.02, tilt: -0.24, twist: 0.65, hipsForward: 0.1, elbowUp: 1, hitX: 0.34, hitY: 0.2, hitZ: 0.16, otherX: 0.17, otherY: 0.5, otherZ: -0.24 },
+  { at: 0.42, drop: -0.02, tilt: -0.2, twist: 0.6, hipsForward: 0.09, elbowUp: 1, hitX: 0.34, hitY: 0.2, hitZ: 0.15, otherX: 0.18, otherY: 0.38, otherZ: -0.36 },
+  { at: 0.62, drop: 0.02, tilt: 0.14, twist: 0.1, hipsForward: 0, elbowUp: 0.3, hitX: 0.33, hitY: -0.05, hitZ: -0.28, otherX: 0.32, otherY: -0.12, otherZ: -0.3 },
+  { at: 0.756, drop: 0.08, tilt: 0.25, twist: 0, hipsForward: 0, elbowUp: 0, hitX: 0.34, hitY: -0.16, hitZ: -0.32, otherX: 0.34, otherY: -0.16, otherZ: -0.32 },
+  { at: 0.83, drop: 0.34, tilt: 0.45, twist: 0, hipsForward: 0, elbowUp: 0, hitX: 0.33, hitY: -0.32, hitZ: -0.26, otherX: 0.33, otherY: -0.32, otherZ: -0.26 },
+];
+const SPIKE_FADE_IN_SECONDS = 0.2; // from the start of the approach
+const SPIKE_FADE_OUT = { from: AIR_SECONDS + 0.1, to: AIR_SECONDS + 0.34 };
+const SPIKE_HIP_TWIST = 0.5; // share of the chest's twist the hips follow
+
 const BRAKE_DROP = 0.09;      // the hips sink this much at the hardest stop
 const BLEND_RATE = 13;        // per second: how fast the body moves between standing, running and braking
 const SWING_RATE = 32;        // per second: arms and hips follow the legs this closely, without snapping when a stride restarts
@@ -109,6 +137,8 @@ export class PlayerAnimator {
   private isGuiding = false;
   private readonly setHands = new THREE.Vector3(); // the point the hands are shaped around, from the feet
   private readonly handLag = new THREE.Vector3();  // how far that was from the ball at first touch; fades out
+  private spikeAmount = 0;   // 0 = not spiking, 1 = the poses in SPIKE_KEYS
+  private spikeTime = 0;     // seconds since takeoff; keeps running through the landing
   private seenContact: ContactEvent | null = null;
   private breathTime = 0;
   private headYaw = 0;     // relative to the body's facing
@@ -131,8 +161,11 @@ export class PlayerAnimator {
     this.seenContact = state.lastContact;
     this.updateReceive(state, newContact, deltaSeconds);
     this.updateSet(state, newContact, lookAt, deltaSeconds);
+    this.updateSpike(state, deltaSeconds);
     const receive = this.receiveAmount;
     const set = this.setAmount;
+    const spike = this.spikeAmount;
+    const spikePose = (name: SpikeName): number => sampleKeyframes(SPIKE_KEYS, name, this.spikeTime);
 
     // Hips turn partly into the run. sin(2a) is 0 when running straight forward, sideways or backward,
     // and also turns the right way for a diagonal backpedal.
@@ -141,7 +174,24 @@ export class PlayerAnimator {
 
     const leadFoot = state.handedness === 'right' ? LEFT : RIGHT; // opposite the hitting arm
     this.footwork.update(
-      { position: state.position, velocity, bodyYaw: yaw, hipYaw, leadFoot, crouch: receive },
+      {
+        position: state.position,
+        velocity,
+        bodyYaw: yaw,
+        hipYaw,
+        leadFoot,
+        crouch: receive,
+        spike:
+          state.action.kind === 'spike'
+            ? {
+                sinceTakeoff: secondsSinceTakeoff(state.action),
+                groundSeconds: state.action.groundSeconds,
+                firstStep: state.action.path[1],
+                takeoff: state.action.takeoff,
+                netYaw: yawToNet(state.half),
+              }
+            : null,
+      },
       deltaSeconds,
     );
     this.footwork.writeTo(pose.feet, state.position);
@@ -164,30 +214,37 @@ export class PlayerAnimator {
     const breath = Math.sin(2 * Math.PI * BREATH.perSecond * this.breathTime) * BREATH.height * (1 - run);
     const moveDrop = THREE.MathUtils.lerp(READY.pelvisDrop, RUN.pelvisDrop, run) + BRAKE_DROP * this.brakeAmount;
     const receiveDrop = RECEIVE.pelvisDrop - RECEIVE.liftHips * this.liftAmount;
-    const drop = THREE.MathUtils.lerp(THREE.MathUtils.lerp(moveDrop, receiveDrop, receive), this.setDrop, set);
+    const handsDrop = THREE.MathUtils.lerp(THREE.MathUtils.lerp(moveDrop, receiveDrop, receive), this.setDrop, set);
+    const drop = THREE.MathUtils.lerp(handsDrop, spikePose('drop'), spike);
     pose.pelvis
-      .set(0, STANDING_PELVIS_HEIGHT - drop + this.bob + breath, 0)
+      .set(0, STANDING_PELVIS_HEIGHT - drop + (this.bob + breath) * (1 - spike), 0)
       .addScaledVector(this.lean, HIP_SHIFT);
     pose.pelvis.x += this.reach.x * RECEIVE.shiftPerReach * receive;
     pose.pelvis.z += this.reach.z * RECEIVE.shiftPerReach * receive;
     const forward = forwardOf(yaw);
+    const hipsForward = spikePose('hipsForward') * spike;
+    pose.pelvis.x += forward.x * hipsForward;
+    pose.pelvis.z += forward.z * hipsForward;
     setReach.set(this.setHands.x - forward.x * SET.usualForward, 0, this.setHands.z - forward.z * SET.usualForward);
     pose.pelvis.addScaledVector(setReach, SET.shiftPerReach * set);
+    const runTwist = stride * (1 - spike);
+    const spikeTwist = SIDES[leadFoot] * spikePose('twist') * spike; // negative yaw turns to the right
     tilt.copy(this.lean).multiplyScalar(0.5);
-    setTiltedYaw(pose.pelvisRotation, tilt, hipYaw - RUN.hipTwist * stride);
+    setTiltedYaw(pose.pelvisRotation, tilt, hipYaw - RUN.hipTwist * runTwist + SPIKE_HIP_TWIST * spikeTwist);
 
     // Chest: the lean, plus a forward tilt in the direction the player faces.
     const moveTilt = THREE.MathUtils.lerp(READY.forwardTilt, RUN.forwardTilt, run);
     const lowTilt = THREE.MathUtils.lerp(moveTilt, RECEIVE.forwardTilt, receive);
-    const forwardTilt = THREE.MathUtils.lerp(lowTilt, SET.forwardTilt, set);
+    const handsTilt = THREE.MathUtils.lerp(lowTilt, SET.forwardTilt, set);
+    const forwardTilt = THREE.MathUtils.lerp(handsTilt, spikePose('tilt'), spike);
     tilt.set(forward.x, 0, forward.z).multiplyScalar(forwardTilt).add(this.lean);
     tilt.x += this.reach.x * RECEIVE.leanPerReach * receive;
     tilt.z += this.reach.z * RECEIVE.leanPerReach * receive;
     tilt.addScaledVector(setReach, SET.leanPerReach * set);
-    setTiltedYaw(pose.chestRotation, tilt, yaw + RUN.chestTwist * stride);
+    setTiltedYaw(pose.chestRotation, tilt, yaw + RUN.chestTwist * runTwist + spikeTwist);
 
     // Hands: each swings against the foot on its own side. When receiving, both go to the platform;
-    // when setting, both go around the ball.
+    // when setting, both go around the ball; when spiking, each has its own job.
     unturn.copy(pose.chestRotation).invert();
     chestReach.copy(this.reach).applyQuaternion(unturn);
     toHandSpace(pose, this.setHands, ballInHands);
@@ -206,6 +263,12 @@ export class PlayerAnimator {
       pose.hands[index].lerp(platform, receive);
       platform.set(side * SET.hand.x, SET.hand.y, SET.hand.z).add(ballInHands);
       pose.hands[index].lerp(platform, set);
+
+      const isHitting = index !== leadFoot;
+      if (isHitting) platform.set(side * spikePose('hitX'), spikePose('hitY'), spikePose('hitZ'));
+      else platform.set(side * spikePose('otherX'), spikePose('otherY'), spikePose('otherZ'));
+      pose.hands[index].lerp(platform, spike);
+      pose.elbowsUp[index] = isHitting ? spikePose('elbowUp') * spike : 0;
     }
 
     this.updateHead(state, lookAt, deltaSeconds);
@@ -272,6 +335,19 @@ export class PlayerAnimator {
     const rate = this.isGuiding ? SET.contactRate : isUp ? SET.inRate : SET.outRate;
     this.setAmount += ((isUp ? 1 : 0) - this.setAmount) * (1 - Math.exp(-rate * deltaSeconds));
     this.setDrop += (wantedDrop - this.setDrop) * (1 - Math.exp(-SET.dropRate * deltaSeconds));
+  }
+
+  /** Follows the clock of the approach and jump, and lets the landing fade into whatever comes next. */
+  private updateSpike({ action }: PlayerState, deltaSeconds: number): void {
+    const { smoothstep } = THREE.MathUtils;
+    if (action.kind === 'spike') {
+      this.spikeTime = secondsSinceTakeoff(action);
+      this.spikeAmount = smoothstep(action.elapsed, 0, SPIKE_FADE_IN_SECONDS);
+    } else if (this.spikeAmount > 0) {
+      this.spikeTime += deltaSeconds;
+      const left = 1 - smoothstep(this.spikeTime, SPIKE_FADE_OUT.from, SPIKE_FADE_OUT.to);
+      this.spikeAmount = Math.min(this.spikeAmount, left);
+    }
   }
 
   /**

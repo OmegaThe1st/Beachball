@@ -71,3 +71,27 @@ export const SET = {
   minNetDistance: 0.5,
   spin: 3,              // radians per second, visual only
 } as const;
+
+/**
+ * Spike: the first press starts an automatic approach and jump toward the chosen set.
+ * The top of the jump comes groundSeconds + about 0.38 s after the press. Compare that with the set's
+ * flightSeconds above: a slow set is approached just after it leaves the hands, a fast one well before.
+ */
+export const SPIKE = {
+  groundSeconds: { fast: 0.48, medium: 0.65, slow: 0.82 }, // from the press to the feet leaving the sand
+  // The rhythm is slow, slow, fast: an unhurried first step, a long gathering stride that picks up
+  // speed, then a quick close of the feet that turns the speed into the jump.
+  plantSeconds: 0.2, // from the gathering stride's landing to takeoff
+  plantDistance: { min: 0.25, max: 0.6 }, // how far the body still travels in that time
+  // The first step takes this share of the time before the plant, but covers only this share of the way.
+  firstStep: {
+    fast: { time: 0.46, distance: 0.38 },
+    medium: { time: 0.48, distance: 0.35 },
+    slow: { time: 0.5, distance: 0.34 },
+  },
+  maxApproachSpeed: 4.5, // average. A spiker who starts too far away takes off short of the ball
+  jump: { height: 1, forwardSpeed: 1.6 },
+  contact: { side: 0.2, forward: 0.35 }, // where the ball should be at the top, from the body's center
+  landingSpeedKept: 0.3,
+  recoverySeconds: 0.28,
+} as const;

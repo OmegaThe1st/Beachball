@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { forwardOf, wrapAngle } from '../gameplay/playerState';
+import { forwardOf, wrapAngle, yawToward } from '../gameplay/playerState';
 import { PLAYER_MAX_SPEED } from '../world/constants';
+import { Keyframe, sampleKeyframes } from './keyframes';
 import { ANKLE_HEIGHT, FootPose, LEFT, RIGHT, SIDES } from './playerRig';
 
 // Running and walking. A "cycle" is one step with each foot.
@@ -26,6 +27,29 @@ const START_RUNNING_SPEED = 0.7;
 const STOP_RUNNING_SPEED = 0.5;
 const CATCH_UP_RATE = 16; // per second: how fast a foot slides out of its old place into the run
 
+// A spike approach is three steps, in seconds from takeoff: an unhurried first step with the lead foot,
+// a long low gathering stride onto the hitting side's foot, then the lead foot snaps in beside it.
+// Places are measured from the takeoff point. The first step's time and place depend on the approach.
+const SPIKE_FIRST = { lift: 0.08, ahead: 0.28, sideways: 0.12 };
+const SPIKE_GATHER = { to: -0.2, lift: 0.13, ahead: -0.04, sideways: 0.2 };
+const SPIKE_CLOSE = { from: -0.29, to: -0.08, lift: 0.1, ahead: 0.2, sideways: 0.2 };
+const SPIKE_SWAP = 0.05;     // the gathering foot leaves this long before the first step is down
+const SPIKE_FOOT_TURN = 0.6; // radians: both feet plant turned toward the hitting side
+const SPIKE_HEELS_UP = { from: -0.08, height: 0.1, toeDown: 0.75 };
+const DROP_RATE = 20;        // per second: a foot caught in the air when the stride begins comes down
+
+// The feet in the air, measured from the body, in seconds from takeoff: trailing, heels kicked up
+// behind, then reaching down for the sand. `hit` is the hitting side.
+type AirName = 'hitHeight' | 'hitAhead' | 'otherHeight' | 'otherAhead' | 'sideways' | 'toeDown';
+const SPIKE_AIR: readonly Keyframe<AirName>[] = [
+  { at: 0, hitHeight: 0.14, hitAhead: -0.1, otherHeight: 0.14, otherAhead: 0.02, sideways: 0.16, toeDown: 0.9 },
+  { at: 0.3, hitHeight: 0.44, hitAhead: -0.42, otherHeight: 0.3, otherAhead: -0.3, sideways: 0.13, toeDown: 1.35 },
+  { at: 0.42, hitHeight: 0.38, hitAhead: -0.36, otherHeight: 0.24, otherAhead: -0.2, sideways: 0.14, toeDown: 1.2 },
+  { at: 0.62, hitHeight: 0.12, hitAhead: 0.02, otherHeight: 0.1, otherAhead: 0.12, sideways: 0.2, toeDown: 0.5 },
+  { at: 0.75, hitHeight: 0.07, hitAhead: -0.08, otherHeight: 0.07, otherAhead: 0.08, sideways: 0.23, toeDown: 0.1 },
+];
+const LEAVE_SAND_SECONDS = 0.12; // the feet ease from where they took off into the poses above
+
 interface Step {
   from: THREE.Vector3;
   fromYaw: number;
@@ -37,8 +61,27 @@ interface Foot {
   world: THREE.Vector3;   // ankle position in the world
   yaw: number;
   toeDown: number;
+  runVelocity: THREE.Vector3; // how fast it moved in the last frame of running, fading once a spike's last strides begin
   catchUp: THREE.Vector3; // leftover offset from before the run started, fading to zero
-  step: Step | null;      // a step being taken while standing
+  step: Step | null;      // the step being taken, while standing or spiking
+  stride: Stride | null;  // the planned spike stride `step` belongs to
+}
+
+/** One planned step of the approach. Times are from takeoff, the place from the takeoff point. */
+interface Stride {
+  from: number;
+  to: number;
+  lift: number;
+  place: THREE.Vector3;
+  turn: number; // radians from where the body faces
+}
+
+interface SpikeFootwork {
+  sinceTakeoff: number; // seconds; negative = still approaching
+  groundSeconds: number;
+  firstStep: { at: number; position: THREE.Vector3 }; // where the body is when the first step ends, seconds from the start
+  takeoff: THREE.Vector3;
+  netYaw: number;
 }
 
 export interface FootworkInput {
@@ -48,6 +91,7 @@ export interface FootworkInput {
   hipYaw: number;   // where the hips point, turned partly into the run
   leadFoot: number; // LEFT or RIGHT: the one in front when standing
   crouch: number;   // 0 = normal stance, 1 = as wide and low as it gets
+  spike: SpikeFootwork | null;
 }
 
 // Reused every frame.
@@ -66,6 +110,9 @@ export class Footwork {
 
   private readonly feet: [Foot, Foot] = [createFoot(), createFoot()];
   private isPlaced = false;
+  private isSpiking = false; // in the approach or the jump of a spike
+  private isInAir = false;
+  private strides: [Stride[], Stride[]] = [[], []]; // per foot, in order
 
   update(input: FootworkInput, deltaSeconds: number): void {
     if (!this.isPlaced) {
@@ -74,6 +121,16 @@ export class Footwork {
         this.feet[index].yaw = standingYaw(index, input);
         standingPosition(index, input, this.feet[index].world);
       }
+    }
+
+    if (input.spike) {
+      this.spike(input, input.spike, deltaSeconds);
+      return;
+    }
+    if (this.isSpiking) {
+      this.isSpiking = false;
+      for (const foot of this.feet) foot.step = null;
+      this.stopRunning(input); // landed: a foot that is not quite down yet steps down
     }
 
     const speed = Math.hypot(input.velocity.x, input.velocity.z);
@@ -125,11 +182,59 @@ export class Footwork {
     const fade = Math.exp(-CATCH_UP_RATE * deltaSeconds);
     for (const index of [LEFT, RIGHT]) {
       const foot = this.feet[index];
+      foot.runVelocity.copy(foot.world);
       foot.toeDown = placeRunningFoot(index, this.cycle, speed, input, foot.world);
       foot.catchUp.multiplyScalar(fade);
       foot.world.add(foot.catchUp);
       foot.world.y = Math.max(foot.world.y, input.position.y + ANKLE_HEIGHT);
+      foot.runVelocity.subVectors(foot.world, foot.runVelocity).divideScalar(deltaSeconds);
       foot.yaw += wrapAngle(input.hipYaw - foot.yaw) * (1 - fade);
+    }
+  }
+
+  /** The three steps and the jump of a spike. The lead foot is the one opposite the hitting arm. */
+  private spike(input: FootworkInput, spike: SpikeFootwork, deltaSeconds: number): void {
+    const time = spike.sinceTakeoff;
+    if (!this.isSpiking) {
+      this.isSpiking = true;
+      this.isInAir = false;
+      const wasRunning = this.isRunning;
+      this.isRunning = false;
+      this.strides = planStrides(input, spike);
+      for (const foot of this.feet) {
+        foot.step = null;
+        foot.stride = null;
+        if (!wasRunning) foot.runVelocity.set(0, 0, 0);
+      }
+    }
+    if (time >= 0 && !this.isInAir) {
+      this.isInAir = true;
+      for (const foot of this.feet) foot.step = startFrom(foot, spike.takeoff);
+    }
+
+    for (const index of [LEFT, RIGHT]) {
+      const foot = this.feet[index];
+      const isHitSide = index !== input.leadFoot;
+
+      if (this.isInAir) {
+        placeAirborneFoot(index, foot, foot.step!, isHitSide, time, input);
+        continue;
+      }
+      const stride = this.strides[index].filter(({ from }) => from <= time).pop();
+      if (!stride) {
+        // A foot caught in mid swing finishes it: it slows down and lands a little further on.
+        const fade = Math.exp(-DROP_RATE * deltaSeconds);
+        foot.world.addScaledVector(foot.runVelocity.setY(0), (1 - fade) / DROP_RATE);
+        foot.runVelocity.multiplyScalar(fade);
+        foot.world.y = ANKLE_HEIGHT + (foot.world.y - ANKLE_HEIGHT) * fade;
+        foot.toeDown *= fade;
+        continue;
+      }
+      if (foot.stride !== stride || !foot.step) {
+        foot.stride = stride;
+        foot.step = startFrom(foot, spike.takeoff);
+      }
+      placeStridingFoot(foot, foot.step, stride, time, input, spike.takeoff);
     }
   }
 
@@ -165,11 +270,85 @@ export class Footwork {
 }
 
 function createFoot(): Foot {
-  return { world: new THREE.Vector3(), yaw: 0, toeDown: 0, catchUp: new THREE.Vector3(), step: null };
+  return { world: new THREE.Vector3(), yaw: 0, toeDown: 0, runVelocity: new THREE.Vector3(), catchUp: new THREE.Vector3(), step: null, stride: null };
 }
 
 function startStep(foot: Foot): void {
   foot.step = { from: foot.world.clone(), fromYaw: foot.yaw, fromToeDown: foot.toeDown, elapsed: 0 };
+}
+
+/** Remembers where a foot starts from, measured from `origin`. */
+function startFrom(foot: Foot, origin: THREE.Vector3): Step {
+  return { from: foot.world.clone().sub(origin), fromYaw: foot.yaw, fromToeDown: foot.toeDown, elapsed: 0 };
+}
+
+/** Plans the approach: the lead foot steps first and last, the hitting side's foot gathers in between. */
+function planStrides({ bodyYaw, leadFoot }: FootworkInput, spike: SpikeFootwork): [Stride[], Stride[]] {
+  const hitFoot = leadFoot === LEFT ? RIGHT : LEFT;
+  const turn = SIDES[leadFoot] * SPIKE_FOOT_TURN; // toward the hitting side
+  // The body only turns to the net during the approach, so plant relative to the net, not to its yaw now.
+  const plant = (foot: number, shape: { ahead: number; sideways: number }): THREE.Vector3 => {
+    const place = new THREE.Vector3();
+    bodyOffset(spike.netYaw, SIDES[foot] * shape.sideways, ANKLE_HEIGHT, shape.ahead, place);
+    return place;
+  };
+
+  const firstTo = spike.firstStep.at - spike.groundSeconds;
+  const toTakeoff = new THREE.Vector3().subVectors(spike.takeoff, spike.firstStep.position);
+  const travelYaw = toTakeoff.lengthSq() > 0.01 ? yawToward(toTakeoff.x, toTakeoff.z) : bodyYaw;
+  const firstPlace = new THREE.Vector3();
+  bodyOffset(travelYaw, SIDES[leadFoot] * SPIKE_FIRST.sideways, ANKLE_HEIGHT, SPIKE_FIRST.ahead, firstPlace);
+  firstPlace.sub(toTakeoff);
+
+  const first = { from: -spike.groundSeconds, to: firstTo, lift: SPIKE_FIRST.lift, place: firstPlace, turn: 0 };
+  const gather = { ...SPIKE_GATHER, from: firstTo - SPIKE_SWAP, place: plant(hitFoot, SPIKE_GATHER), turn };
+  const close = { ...SPIKE_CLOSE, from: Math.max(SPIKE_CLOSE.from, firstTo + 0.02), place: plant(leadFoot, SPIKE_CLOSE), turn };
+  return leadFoot === LEFT ? [[first, close], [gather]] : [[gather], [first, close]];
+}
+
+/** Steps to the foot's planting place. Once both are down the heels come up for the push. */
+function placeStridingFoot(
+  foot: Foot,
+  step: Step,
+  stride: Stride,
+  time: number,
+  input: FootworkInput,
+  takeoff: THREE.Vector3,
+): void {
+  const progress = THREE.MathUtils.clamp((time - stride.from) / (stride.to - stride.from), 0, 1);
+  const eased = THREE.MathUtils.smoothstep(progress, 0, 1);
+  const heelUp = THREE.MathUtils.smoothstep(time, SPIKE_HEELS_UP.from, 0);
+  foot.world.lerpVectors(step.from, stride.place, eased).add(takeoff);
+  foot.world.y += Math.sin(Math.PI * progress) * stride.lift + SPIKE_HEELS_UP.height * heelUp;
+
+  const plantYaw = input.bodyYaw + stride.turn;
+  foot.yaw = step.fromYaw + wrapAngle(plantYaw - step.fromYaw) * eased;
+  foot.toeDown = step.fromToeDown * (1 - eased) + SPIKE_HEELS_UP.toeDown * heelUp;
+}
+
+function placeAirborneFoot(
+  index: number,
+  foot: Foot,
+  step: Step,
+  isHitSide: boolean,
+  time: number,
+  input: FootworkInput,
+): void {
+  const read = (name: AirName): number => sampleKeyframes(SPIKE_AIR, name, time);
+  const height = read(isHitSide ? 'hitHeight' : 'otherHeight');
+  const ahead = read(isHitSide ? 'hitAhead' : 'otherAhead');
+  const eased = THREE.MathUtils.smoothstep(time, 0, LEAVE_SAND_SECONDS);
+  bodyOffset(input.bodyYaw, SIDES[index] * read('sideways'), height, ahead, home);
+  foot.world.lerpVectors(step.from, home, eased).add(input.position);
+  foot.yaw = step.fromYaw + wrapAngle(standingYaw(index, input) - step.fromYaw) * eased;
+  foot.toeDown = THREE.MathUtils.lerp(step.fromToeDown, read('toeDown'), eased);
+}
+
+/** A place this far to the right of, above and ahead of the body, measured from it. */
+function bodyOffset(yaw: number, toTheRight: number, up: number, ahead: number, out: THREE.Vector3): void {
+  const forward = forwardOf(yaw);
+  const right = forwardOf(yaw - Math.PI / 2);
+  out.set(right.x * toTheRight + forward.x * ahead, up, right.z * toTheRight + forward.z * ahead);
 }
 
 /** Where a foot rests when standing still. */

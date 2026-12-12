@@ -6,6 +6,7 @@ import { createCourt } from './world/court';
 import { PlayerVisual } from './entities/player';
 import { KeyboardInput } from './input/keyboard';
 import { HumanController } from './input/humanController';
+import { RECEIVE, SET } from './gameplay/actionConfig';
 import { updatePlayerActions } from './gameplay/playerActions';
 import { ContactEvent, PlayerState, createPlayerState } from './gameplay/playerState';
 import { updatePlayerMovement } from './systems/playerMovement';
@@ -19,6 +20,7 @@ import { createBallState } from './physics/ballState';
 import { stepBall } from './physics/ballPhysics';
 import { installBallDebug } from './debug/ballDebug';
 import { installPlayerDebug } from './debug/playerDebug';
+import { installSpikeDebug } from './debug/spikeDebug';
 import { installViewDebug } from './debug/viewDebug';
 import { AI_START_Z, BALL_RADIUS, COLORS, HUMAN_START_Z } from './world/constants';
 
@@ -35,9 +37,16 @@ scene.add(createCourt());
 // Players: the state (the "passport") is what the game uses, the visual (the "photo") only draws it.
 // Nobody gives the opponent commands yet, so it stands still and watches the ball.
 const human = createPlayerState('human', 'setter', 0, HUMAN_START_Z);
+// The teammate stands where passes to the setter come down. It has no controller yet: it sets when the
+// human is the spiker (a set needs no key) and is hidden otherwise (see debug/spikeDebug.ts).
+const teammate = createPlayerState('human', 'spiker', 0, RECEIVE.target.netDistance + SET.hands.forward);
+human.teammate = teammate;
+teammate.teammate = human;
+const teammateVisual = new PlayerVisual(COLORS.human);
 const opponent = createPlayerState('ai', 'spiker', 0, AI_START_Z);
 const players = [
   { state: human, visual: new PlayerVisual(COLORS.human) },
+  { state: teammate, visual: teammateVisual },
   { state: opponent, visual: new PlayerVisual(COLORS.ai) },
 ];
 for (const { visual } of players) scene.add(visual.object);
@@ -70,6 +79,7 @@ const humanController = new HumanController(human, input);
 
 installBallDebug(ballState, clock); // temporary test controls
 installPlayerDebug(human, clock); // temporary readout
+installSpikeDebug(human, teammate, teammateVisual.object, ballState); // temporary practice setter
 const viewDebug = installViewDebug(gameCamera.camera); // temporary camera comparison
 
 // Resize: update the renderer and the camera's shape so nothing stretches.

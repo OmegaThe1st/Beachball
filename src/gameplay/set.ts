@@ -3,6 +3,7 @@ import { stepBall } from '../physics/ballPhysics';
 import { BallState, Point3, launchBall } from '../physics/ballState';
 import { SET, SET_POSITIONS, SET_TEMPOS, TOUCH_LOCKOUT_SECONDS } from './actionConfig';
 import { secondsToFallTo } from './ballPrediction';
+import { followCurve } from './curve';
 import { velocityToArrive } from './launchSolver';
 import { ContactEvent, ContactVerdict, PlayerState, SetAction, SetChoice, canTouch, forwardOf, sideSign } from './playerState';
 
@@ -155,6 +156,7 @@ function guideBall(
   position.set(release.x, release.y, release.z);
   launchBall(ball, wanted, { x: -sideSign(player.half) * SET.spin, y: 0, z: 0 });
   ball.lastTouch = { kind: 'set', half: player.half, by: player };
+  player.lastSet = { touch: ball.lastTouch, choice };
   player.setChoice = null;
   player.touchLockout = TOUCH_LOCKOUT_SECONDS;
   player.action = { kind: 'recover', remaining: SET.recoverySeconds };
@@ -197,30 +199,4 @@ function judge(player: PlayerState, action: SetAction, quality: number): Contact
 function ratePositioning(distance: number): number {
   const missed = clamp((distance - SET.perfectRadius) / (SET.maxReach - SET.perfectRadius), 0, 1);
   return lerp(1, SET.qualityAtMaxReach, missed);
-}
-
-/**
- * One axis of the smoothest path (a cubic Hermite curve) that starts at `from` moving at `fromSpeed`
- * and arrives at `to` moving at `toSpeed` after `seconds`. Returns where it is after `time`.
- */
-function followCurve(
-  from: number,
-  fromSpeed: number,
-  to: number,
-  toSpeed: number,
-  seconds: number,
-  time: number,
-): { position: number; velocity: number } {
-  const s = time / seconds;
-  const s2 = s * s;
-  const s3 = s2 * s;
-  return {
-    position:
-      (2 * s3 - 3 * s2 + 1) * from +
-      (s3 - 2 * s2 + s) * seconds * fromSpeed +
-      (3 * s2 - 2 * s3) * to +
-      (s3 - s2) * seconds * toSpeed,
-    velocity:
-      ((6 * s2 - 6 * s) * (from - to)) / seconds + (3 * s2 - 4 * s + 1) * fromSpeed + (3 * s2 - 2 * s) * toSpeed,
-  };
 }
