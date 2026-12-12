@@ -21,8 +21,10 @@ export function updatePlayerActions(player: PlayerState, ball: BallState, deltaS
     tryStartSet(player, ball);
   }
 
-  updateSpike(player, deltaSeconds);
-  const contact = updateReceive(player, ball, deltaSeconds) ?? updateSet(player, ball, deltaSeconds);
+  const contact =
+    updateSpike(player, ball, deltaSeconds) ??
+    updateReceive(player, ball, deltaSeconds) ??
+    updateSet(player, ball, deltaSeconds);
 
   player.movementScale = movementScaleOf(player);
   return contact;

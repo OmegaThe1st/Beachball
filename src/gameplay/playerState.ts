@@ -33,6 +33,22 @@ export interface ApproachPoint {
 }
 
 /**
+ * The hitting arm on its way. Everything is settled when the key is pressed, because the ball and the
+ * jump can both be predicted exactly.
+ */
+export interface Swing {
+  elapsed: number;       // seconds since the press
+  contactAt: number;     // seconds after the press that the hand gets there
+  point: THREE.Vector3;  // where: the ball's center, measured from the player's feet
+  offset: THREE.Vector3; // how far the ball comes from the perfect contact point
+  lead: number;          // seconds between the press and the ball's arrival
+  touch: BallTouch | null; // the set being hit
+  /** Why the hand will not meet the ball, or null if it will. */
+  miss: 'early' | 'late' | 'reach' | null;
+  hasHit: boolean;
+}
+
+/**
  * The automatic approach and jump toward the set that was chosen when the spiker pressed.
  * `groundSeconds` after the start the feet leave the sand, at `takeoff`.
  */
@@ -45,6 +61,7 @@ export interface SpikeAction {
   /** Where it began, the end of the slow first step, the plant, and the takeoff. */
   path: [ApproachPoint, ApproachPoint, ApproachPoint, ApproachPoint];
   takeoff: THREE.Vector3;
+  swing: Swing | null; // null until the second press. One per jump
 }
 
 /** What a player is doing. One thing at a time. */
@@ -63,6 +80,7 @@ export type ContactVerdict =
   | 'early'
   | 'late'
   | 'stretched'
+  | 'low' // a spike hit well below the top of the jump
   // Where a setter stood, facing the net. Close and deep are measured from the net.
   | 'tooLeft'
   | 'tooRight'
@@ -71,10 +89,10 @@ export type ContactVerdict =
 
 /** A player touched the ball. Effects, feedback and debug tools read this. */
 export interface ContactEvent {
-  kind: 'receive' | 'set';
+  kind: 'receive' | 'set' | 'spike';
   position: THREE.Vector3; // the ball's center at contact
   quality: number;         // 0..1, positioning and timing combined
-  positioning: number;     // 0..1
+  positioning: number;     // 0..1. For a spike: the synchronization with the set
   timing: number;          // 0..1. Always 1 for a set, which has no timing
   lead: number;            // seconds between the press and the ball's arrival. 0 for a set
   verdict: ContactVerdict;

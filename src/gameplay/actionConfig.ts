@@ -73,7 +73,7 @@ export const SET = {
 } as const;
 
 /**
- * Spike: the first press starts an automatic approach and jump toward the chosen set.
+ * Spike: the first press starts an automatic approach and jump toward the chosen set, the second hits.
  * The top of the jump comes groundSeconds + about 0.38 s after the press. Compare that with the set's
  * flightSeconds above: a slow set is approached just after it leaves the hands, a fast one well before.
  */
@@ -91,7 +91,36 @@ export const SPIKE = {
   },
   maxApproachSpeed: 4.5, // average. A spiker who starts too far away takes off short of the ball
   jump: { height: 1, forwardSpeed: 1.6 },
-  contact: { side: 0.2, forward: 0.35 }, // where the ball should be at the top, from the body's center
+  // Where the hand meets the ball, from the feet. At the top of the jump this is the set's target.
+  contact: { side: 0.2, forward: 0.35, height: 2 },
   landingSpeedKept: 0.3,
   recoverySeconds: 0.28,
+
+  // The hit: a second press in the air. Two separate things decide how good it is.
+  // 1. Synchronization: did the approach bring the body to the ball?
+  perfectRadius: 0.2,  // ball passes within this of the contact point: perfect alignment...
+  maxReach: 0.65,      // ...falling off to here. Beyond it, the swing misses
+  qualityAtMaxReach: 0.3,
+  contactHeight: { perfect: 2.85, worst: 2.3 }, // of the ball. Low = the jump came too early or too late
+  qualityAtWorstHeight: 0.4,
+  // 2. Timing: lead = seconds between the press and the ball reaching the contact point, as in RECEIVE.
+  // High sets fall faster, so each tempo has its own window instead of leaving it to physics.
+  timing: {
+    fast: { tooLate: -0.03, perfectFrom: 0.03, perfectTo: 0.12, tooEarly: 0.24 },
+    medium: { tooLate: -0.03, perfectFrom: 0.025, perfectTo: 0.135, tooEarly: 0.27 },
+    slow: { tooLate: -0.03, perfectFrom: 0.02, perfectTo: 0.15, tooEarly: 0.3 },
+  },
+  qualityAtTimingEdge: 0.25,
+  windowLostToPoorSync: 0.5, // the worst synchronization shrinks the perfect window by this share
+  minSwingSeconds: 0.04,     // the arm needs this long, so a late press meets the ball lower
+  whiffSwingSeconds: 0.12,
+
+  // The shot: straight ahead to a fixed depth.
+  depth: 6.3,
+  shotSeconds: { best: 0.36, worst: 0.75 }, // flight time to the sand. 0.36 is about 20 m/s
+  netClearance: 0.08,  // a low contact is hit slower, so it still clears the tape by this much
+  earlyOvershoot: 2.4, // the worst early press floats this much deeper, which is out
+  lateDrop: 5,         // the worst late press sends the ball down this much faster (m/s), into the net
+  deflection: 3,       // how strongly an off-center ball glances off sideways
+  topspin: 25,         // radians per second, visual only
 } as const;

@@ -9,6 +9,11 @@ export const HALF_LENGTH = COURT_LENGTH / 2; // 8
 
 export const LINE_THICKNESS = 0.08;
 
+// The line a spiker starts the approach from, measured from the net. The furthest spot from which every
+// tempo still reaches the ball, even from 1 m to the side. If SPIKE's groundSeconds, maxApproachSpeed or
+// jump change, this has to move with them (the fast set is the limit).
+export const SPIKE_LINE_DISTANCE = 3.8;
+
 export const NET_HEIGHT = 2.4;
 export const NET_TAPE_HEIGHT = 0.2;
 export const NET_POST_RADIUS = 0.08;

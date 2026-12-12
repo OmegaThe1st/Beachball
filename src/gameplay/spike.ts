@@ -1,9 +1,23 @@
 import * as THREE from 'three';
-import { BallState } from '../physics/ballState';
-import { GRAVITY } from '../world/constants';
-import { SET, SPIKE, SetTempo } from './actionConfig';
+import { stepBall } from '../physics/ballPhysics';
+import { BallState, Point3, launchBall } from '../physics/ballState';
+import { GRAVITY, NET_HEIGHT } from '../world/constants';
+import { SET, SPIKE, SetTempo, TOUCH_LOCKOUT_SECONDS } from './actionConfig';
 import { followCurve } from './curve';
-import { ApproachPoint, PlayerState, SetChoice, SpikeAction, sideSign } from './playerState';
+import { velocityToArrive } from './launchSolver';
+import {
+  ApproachPoint,
+  ContactEvent,
+  ContactVerdict,
+  PlayerState,
+  SetChoice,
+  SpikeAction,
+  Swing,
+  canTouch,
+  sideSign,
+} from './playerState';
+
+const { lerp, clamp } = THREE.MathUtils;
 
 const JUMP_SPEED = Math.sqrt(2 * GRAVITY * SPIKE.jump.height);
 /** Seconds from takeoff to the top of the jump, which is when the ball should be hit. */
@@ -37,18 +51,27 @@ export function tryStartSpike(player: PlayerState, ball: BallState): boolean {
     groundSeconds,
     path: planApproach(player, takeoff, choice.tempo, groundSeconds),
     takeoff,
+    swing: null,
   };
   return true;
 }
 
-/** Moves the player through the approach, the jump and the landing. */
-export function updateSpike(player: PlayerState, deltaSeconds: number): void {
-  const { action, position, velocity } = player;
-  if (action.kind !== 'spike') return;
+/** Moves the player through the approach, the jump and the landing. Returns the hit at the moment it happens. */
+export function updateSpike(player: PlayerState, ball: BallState, deltaSeconds: number): ContactEvent | null {
+  const { action } = player;
+  if (action.kind !== 'spike') return null;
 
-  // Hitting is the next step. Until then further presses do nothing, instead of starting another approach.
-  while (player.commands.take('spike') !== null);
+  // The first press in the air swings. All others do nothing, instead of waiting to start another approach.
+  for (let age = player.commands.take('spike'); age !== null; age = player.commands.take('spike')) {
+    if (action.swing === null && secondsSinceTakeoff(action) >= 0) action.swing = planSwing(player, action, ball, age);
+  }
+  const contact = action.swing && updateSwing(player, action, action.swing, ball, deltaSeconds);
+  moveThroughJump(player, action, deltaSeconds);
+  return contact;
+}
 
+function moveThroughJump(player: PlayerState, action: SpikeAction, deltaSeconds: number): void {
+  const { position, velocity } = player;
   action.elapsed += deltaSeconds;
   const jumpZ = -sideSign(player.half) * SPIKE.jump.forwardSpeed;
   const airTime = secondsSinceTakeoff(action);
@@ -121,6 +144,163 @@ function planApproach(
   ];
 }
 
+/** Works out, at the moment of the press, whether the hand will meet the ball, when and where. */
+function planSwing(player: PlayerState, action: SpikeAction, ball: BallState, pressAge: number): Swing {
+  const airTime = secondsSinceTakeoff(action);
+  const usualPoint = contactPoint(player);
+  const swing: Swing = {
+    elapsed: pressAge,
+    contactAt: SPIKE.whiffSwingSeconds,
+    point: usualPoint.clone(),
+    offset: new THREE.Vector3(),
+    lead: 0,
+    touch: ball.lastTouch,
+    miss: 'early',
+    hasHit: false,
+  };
+  if (ball.landing !== null) swing.miss = 'late';
+  if (!canTouch(player, ball) || ball.lastTouch?.kind !== 'set' || ball.lastTouch.by === player) return swing;
+
+  // Gravity pulls the ball and the jumping player equally, so seen from the player the ball moves in a
+  // straight line. Its closest point to the hand's usual place follows directly.
+  const fromFeet = new THREE.Vector3().subVectors(ball.position, player.position);
+  const passing = new THREE.Vector3(
+    ball.velocity.x,
+    ball.velocity.y - (JUMP_SPEED - GRAVITY * airTime),
+    ball.velocity.z + sideSign(player.half) * SPIKE.jump.forwardSpeed,
+  );
+  const offset = fromFeet.clone().sub(usualPoint);
+  const arrival = -offset.dot(passing) / Math.max(passing.lengthSq(), 1e-6);
+  swing.offset.copy(offset).addScaledVector(passing, arrival);
+  swing.lead = pressAge + arrival;
+
+  const { tooLate, tooEarly } = SPIKE.timing[action.tempo];
+  const contactAt = Math.max(swing.lead, SPIKE.minSwingSeconds, pressAge);
+  const untilContact = contactAt - pressAge;
+  if (swing.lead > tooEarly) swing.miss = 'early';
+  else if (swing.lead < tooLate) swing.miss = 'late';
+  else if (swing.offset.length() > SPIKE.maxReach || airTime + untilContact >= AIR_SECONDS) swing.miss = 'reach';
+  else {
+    swing.miss = null;
+    swing.contactAt = contactAt;
+    swing.point.copy(fromFeet).addScaledVector(passing, untilContact);
+  }
+  return swing;
+}
+
+function updateSwing(
+  player: PlayerState,
+  action: SpikeAction,
+  swing: Swing,
+  ball: BallState,
+  deltaSeconds: number,
+): ContactEvent | null {
+  const untilContact = swing.contactAt - swing.elapsed;
+  swing.elapsed += deltaSeconds;
+  if (swing.miss !== null || swing.hasHit || untilContact > deltaSeconds) return null;
+
+  // Something else may have played the ball since the press (a debug reset, for example).
+  if (ball.lastTouch !== swing.touch || !canTouch(player, ball)) {
+    swing.miss = 'reach';
+    return null;
+  }
+  stepBall(ball, Math.max(untilContact, 0)); // bring the ball to the exact moment of contact
+  swing.hasHit = true;
+  return hit(player, action.tempo, swing, ball);
+}
+
+/** Sends the ball over the net. Like a pass, every mistake has its own look. */
+function hit(player: PlayerState, tempo: SetTempo, swing: Swing, ball: BallState): ContactEvent {
+  const alignment = rateAlignment(swing.offset.length());
+  const height = rateHeight(ball.position.y);
+  const sync = alignment * height;
+  const { early, late } = timingError(swing.lead, tempo, sync);
+  const timing = lerp(1, SPIKE.qualityAtTimingEdge, Math.max(early, late));
+  const quality = sync * timing;
+
+  // Early floats long, late is driven down toward the net, off-center glances to the side it was on,
+  // and everything that costs quality costs speed.
+  const sign = sideSign(player.half);
+  const from = ball.position;
+  const to: Point3 = {
+    x: from.x + swing.offset.x * SPIKE.deflection * (1 - alignment),
+    y: ball.radius,
+    z: -sign * (SPIKE.depth + SPIKE.earlyOvershoot * early),
+  };
+  const seconds = Math.max(
+    lerp(SPIKE.shotSeconds.worst, SPIKE.shotSeconds.best, quality),
+    secondsToClear(from, to, NET_HEIGHT + ball.radius + SPIKE.netClearance),
+  );
+  const velocity = velocityToArrive(from, to, seconds);
+  velocity.y -= SPIKE.lateDrop * late;
+  const along = Math.hypot(velocity.x, velocity.z) || 1;
+  launchBall(ball, velocity, {
+    x: (velocity.z / along) * SPIKE.topspin,
+    y: 0,
+    z: (-velocity.x / along) * SPIKE.topspin,
+  });
+
+  ball.lastTouch = { kind: 'spike', half: player.half, by: player };
+  player.touchLockout = TOUCH_LOCKOUT_SECONDS;
+  const event: ContactEvent = {
+    kind: 'spike',
+    position: from.clone(),
+    quality,
+    positioning: sync,
+    timing,
+    lead: swing.lead,
+    verdict: judge(quality, timing, alignment, height, early > 0),
+  };
+  player.lastContact = event;
+  return event;
+}
+
+/**
+ * The shortest flight from `from` to `to` that still crosses the net plane at `height`. A slower ball
+ * arcs higher in between. 0 = even a straight line clears it.
+ */
+function secondsToClear(from: Point3, to: Point3, height: number): number {
+  const share = from.z / (from.z - to.z); // of the way, where the net is
+  const missing = height - lerp(from.y, to.y, share);
+  return missing <= 0 ? 0 : Math.sqrt((2 * missing) / (GRAVITY * share * (1 - share)));
+}
+
+function rateAlignment(distance: number): number {
+  const missed = clamp((distance - SPIKE.perfectRadius) / (SPIKE.maxReach - SPIKE.perfectRadius), 0, 1);
+  return lerp(1, SPIKE.qualityAtMaxReach, missed);
+}
+
+function rateHeight(height: number): number {
+  const { perfect, worst } = SPIKE.contactHeight;
+  return lerp(1, SPIKE.qualityAtWorstHeight, clamp((perfect - height) / (perfect - worst), 0, 1));
+}
+
+/** How far outside the perfect window the press was, from 0 to 1. Poor synchronization narrows that window. */
+function timingError(lead: number, tempo: SetTempo, sync: number): { early: number; late: number } {
+  const { tooLate, perfectFrom, perfectTo, tooEarly } = SPIKE.timing[tempo];
+  const trim = ((perfectTo - perfectFrom) / 2) * SPIKE.windowLostToPoorSync * (1 - sync);
+  const from = perfectFrom + trim;
+  const to = perfectTo - trim;
+  return {
+    early: clamp((lead - to) / (tooEarly - to), 0, 1),
+    late: clamp((from - lead) / (from - tooLate), 0, 1),
+  };
+}
+
+function judge(quality: number, timing: number, alignment: number, height: number, isEarly: boolean): ContactVerdict {
+  if (quality >= 0.85) return 'perfect';
+  if (quality >= 0.6) return 'good';
+  if (timing <= Math.min(alignment, height)) return isEarly ? 'early' : 'late';
+  return alignment < height ? 'stretched' : 'low';
+}
+
+/** Where the hitting hand meets a perfect set, measured from the feet. */
+function contactPoint(player: PlayerState): THREE.Vector3 {
+  const sign = sideSign(player.half);
+  const armSide = player.handedness === 'right' ? 1 : -1;
+  return new THREE.Vector3(sign * armSide * SPIKE.contact.side, SPIKE.contact.height, -sign * SPIKE.contact.forward);
+}
+
 /** Seconds since the feet left the sand. Negative = still approaching. */
 export function secondsSinceTakeoff(action: SpikeAction): number {
   return action.elapsed - action.groundSeconds;
@@ -137,10 +317,10 @@ function availableSet({ teammate }: PlayerState, ball: BallState): SetChoice | n
 /** Where to leave the sand so the hitting shoulder is behind the ball at the top of the jump. */
 function takeoffSpot(player: PlayerState, choice: SetChoice): THREE.Vector3 {
   const sign = sideSign(player.half);
-  const armSide = player.handedness === 'right' ? 1 : -1;
+  const { x, z } = contactPoint(player);
   return new THREE.Vector3(
-    sign * (SET.target.x[choice.position] - armSide * SPIKE.contact.side),
+    sign * SET.target.x[choice.position] - x,
     0,
-    sign * (SET.target.netDistance + SPIKE.contact.forward + SPIKE.jump.forwardSpeed * SECONDS_TO_PEAK),
+    sign * (SET.target.netDistance + SPIKE.jump.forwardSpeed * SECONDS_TO_PEAK) - z,
   );
 }

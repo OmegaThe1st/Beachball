@@ -18,6 +18,7 @@ export function installSpikeDebug(
   let position = 0;
   let tempo = 0;
   let jumpText = '-';
+  let swingText = '-';
   let isMeasured = true;
 
   window.addEventListener('keydown', (event) => {
@@ -54,6 +55,10 @@ export function installSpikeDebug(
     if (setChoice && setChoice.tempo !== SET_TEMPOS[tempo]) teammate.commands.press('cycleTempo');
 
     if (player.action.kind === 'spike') {
+      const { swing } = player.action;
+      if (swing === null) swingText = '-';
+      else if (swing.miss) swingText = `missed (${swing.miss === 'reach' ? 'out of reach' : `too ${swing.miss}`})`;
+      else swingText = `${Math.round(swing.offset.length() * 100)} cm off, pressed ${Math.round(swing.lead * 1000)} ms before`;
       const sincePeak = secondsSinceTakeoff(player.action) - SECONDS_TO_PEAK;
       if (sincePeak < 0) isMeasured = false;
       else if (!isMeasured) {
@@ -66,7 +71,8 @@ export function installSpikeDebug(
       'V     Pass to the setter\n' +
       `N     Set position: ${SET_POSITIONS[position]}\n` +
       `M     Set tempo:    ${SET_TEMPOS[tempo]}\n` +
-      `last jump: ${jumpText}`;
+      `last jump:  ${jumpText}\n` +
+      `last swing: ${swingText}`;
     requestAnimationFrame(refresh);
   };
   requestAnimationFrame(refresh);

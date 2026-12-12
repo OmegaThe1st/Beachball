@@ -68,6 +68,12 @@ function showContact(player: PlayerState, contact: ContactEvent): void {
     ballVisual.squash(ballState.velocity, 0.12);
     return;
   }
+  if (contact.kind === 'spike') {
+    clock.hold(0.03 + 0.06 * contact.quality);
+    ballVisual.squash(ballState.velocity, 0.2 + 0.28 * contact.quality);
+    contactEffects.flash(contact.position, contact.quality);
+    return;
+  }
   clock.hold(0.02 + 0.035 * contact.quality);
   ballVisual.squash(ballState.velocity, 0.2 + 0.2 * contact.quality);
   contactEffects.flash(contact.position, contact.quality);
@@ -99,13 +105,16 @@ startGameLoop(
     // Order matters: controllers write commands, then players act on them, then the ball moves,
     // and the visuals copy the result.
     humanController.update();
+    let isSpiked = false;
     for (const { state } of players) {
       const contact = updatePlayerActions(state, ballState, deltaSeconds);
       if (contact) showContact(state, contact);
+      if (contact?.kind === 'spike') isSpiked = true;
       updatePlayerMovement(state, deltaSeconds);
       updatePlayerFacing(state, ballState, deltaSeconds);
     }
-    stepBall(ballState, deltaSeconds);
+    // A spiked ball leaves on the next frame, so the hit pause shows it on the hand and not already far away.
+    if (!isSpiked) stepBall(ballState, deltaSeconds);
 
     for (const { state, visual } of players) visual.update(state, ballState.position, deltaSeconds);
     ballVisual.update(ballState, deltaSeconds);

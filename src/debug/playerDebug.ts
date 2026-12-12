@@ -22,7 +22,7 @@ export function installPlayerDebug(player: PlayerState, clock: GameClock): void 
 
   const KEYS = {
     setter: 'Space receive, J position, K tempo',
-    spiker: 'Space receive, J spike',
+    spiker: 'Space receive, J approach, J hit',
   };
 
   const refresh = (): void => {
@@ -34,7 +34,7 @@ export function installPlayerDebug(player: PlayerState, clock: GameClock): void 
     const contactText = lastContact
       ? `${percent(lastContact.quality)} ${lastContact.verdict}\n` +
         `  positioning ${percent(lastContact.positioning)}\n` +
-        (lastContact.kind === 'receive'
+        (lastContact.kind !== 'set'
           ? `  timing ${percent(lastContact.timing)} (pressed ${Math.round(lastContact.lead * 1000)} ms before)`
           : '')
       : '-';

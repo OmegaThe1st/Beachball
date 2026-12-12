@@ -92,6 +92,19 @@ const SPIKE_FADE_IN_SECONDS = 0.2; // from the start of the approach
 const SPIKE_FADE_OUT = { from: AIR_SECONDS + 0.1, to: AIR_SECONDS + 0.34 };
 const SPIKE_HIP_TWIST = 0.5; // share of the chest's twist the hips follow
 
+// The swing, in seconds from contact, on top of the poses above. Until contact the body moves from
+// wherever it is into the first pose, with the hand going to the ball itself; then it follows through:
+// the arm comes down across the body and the chest folds over it.
+type SwingName = Exclude<SpikeName, 'drop' | 'hipsForward'>;
+const SWING_KEYS: readonly Keyframe<SwingName>[] = [
+  { at: 0, tilt: 0.08, twist: -0.15, elbowUp: 0.4, hitX: 0.02, hitY: 0.55, hitZ: -0.12, otherX: 0.2, otherY: -0.05, otherZ: -0.3 },
+  { at: 0.07, tilt: 0.24, twist: -0.38, elbowUp: 0.15, hitX: 0, hitY: 0.12, hitZ: -0.52, otherX: 0.22, otherY: -0.24, otherZ: -0.16 },
+  { at: 0.2, tilt: 0.34, twist: -0.42, elbowUp: 0, hitX: -0.14, hitY: -0.4, hitZ: -0.3, otherX: 0.28, otherY: -0.3, otherZ: 0 },
+];
+const SWING_HAND_BEHIND_BALL = 0.13;
+const SWING_HAND_SETTLE_SECONDS = 0.1; // after contact, from the ball's real place into the follow-through
+const SWING_FADE_OUT = { from: 0.18, to: 0.38 }; // seconds after contact, into the landing
+
 const BRAKE_DROP = 0.09;      // the hips sink this much at the hardest stop
 const BLEND_RATE = 13;        // per second: how fast the body moves between standing, running and braking
 const SWING_RATE = 32;        // per second: arms and hips follow the legs this closely, without snapping when a stride restarts
@@ -112,6 +125,7 @@ const platform = new THREE.Vector3();
 const wantedHands = new THREE.Vector3();
 const setReach = new THREE.Vector3();
 const ballInHands = new THREE.Vector3();
+const ballAtHit = new THREE.Vector3();
 const turn = new THREE.Quaternion();
 
 /**
@@ -139,6 +153,10 @@ export class PlayerAnimator {
   private readonly handLag = new THREE.Vector3();  // how far that was from the ball at first touch; fades out
   private spikeAmount = 0;   // 0 = not spiking, 1 = the poses in SPIKE_KEYS
   private spikeTime = 0;     // seconds since takeoff; keeps running through the landing
+  private swingProgress = 0; // 0 = arm cocked, 1 = the hand has reached the ball
+  private swingSince = 0;    // seconds since it did; negative before
+  private readonly swingPoint = new THREE.Vector3();  // where the hand meets the ball, from the feet
+  private readonly swingOffset = new THREE.Vector3(); // that place compared with the first pose in SWING_KEYS
   private seenContact: ContactEvent | null = null;
   private breathTime = 0;
   private headYaw = 0;     // relative to the body's facing
@@ -165,7 +183,18 @@ export class PlayerAnimator {
     const receive = this.receiveAmount;
     const set = this.setAmount;
     const spike = this.spikeAmount;
-    const spikePose = (name: SpikeName): number => sampleKeyframes(SPIKE_KEYS, name, this.spikeTime);
+    // The body leads the swing and the arm whips after it.
+    const swingLeft = 1 - THREE.MathUtils.smoothstep(this.swingSince, SWING_FADE_OUT.from, SWING_FADE_OUT.to);
+    const bodySwing = THREE.MathUtils.smoothstep(this.swingProgress, 0, 1) * swingLeft;
+    const armSwing = this.swingProgress ** 2 * swingLeft;
+    const swingPose = (name: SwingName): number => sampleKeyframes(SWING_KEYS, name, this.swingSince);
+    const spikePose = (name: SpikeName): number => {
+      const pose = sampleKeyframes(SPIKE_KEYS, name, this.spikeTime);
+      if (name === 'drop') return pose;
+      if (name === 'hipsForward') return pose * (1 - bodySwing);
+      const isHand = name === 'hitX' || name === 'hitY' || name === 'hitZ' || name === 'elbowUp';
+      return THREE.MathUtils.lerp(pose, swingPose(name), isHand ? armSwing : bodySwing);
+    };
 
     // Hips turn partly into the run. sin(2a) is 0 when running straight forward, sideways or backward,
     // and also turns the right way for a diagonal backpedal.
@@ -248,6 +277,7 @@ export class PlayerAnimator {
     unturn.copy(pose.chestRotation).invert();
     chestReach.copy(this.reach).applyQuaternion(unturn);
     toHandSpace(pose, this.setHands, ballInHands);
+    this.aimSwing(SIDES[1 - leadFoot]);
     pose.elbowsForward = set;
     for (const index of [LEFT, RIGHT]) {
       const side = SIDES[index];
@@ -265,8 +295,11 @@ export class PlayerAnimator {
       pose.hands[index].lerp(platform, set);
 
       const isHitting = index !== leadFoot;
-      if (isHitting) platform.set(side * spikePose('hitX'), spikePose('hitY'), spikePose('hitZ'));
-      else platform.set(side * spikePose('otherX'), spikePose('otherY'), spikePose('otherZ'));
+      if (isHitting) {
+        platform.set(side * spikePose('hitX'), spikePose('hitY'), spikePose('hitZ'));
+        const settled = Math.min(Math.max(this.swingSince, 0) / SWING_HAND_SETTLE_SECONDS, 1);
+        platform.addScaledVector(this.swingOffset, armSwing * (1 - settled) ** 2);
+      } else platform.set(side * spikePose('otherX'), spikePose('otherY'), spikePose('otherZ'));
       pose.hands[index].lerp(platform, spike);
       pose.elbowsUp[index] = isHitting ? spikePose('elbowUp') * spike : 0;
     }
@@ -343,11 +376,30 @@ export class PlayerAnimator {
     if (action.kind === 'spike') {
       this.spikeTime = secondsSinceTakeoff(action);
       this.spikeAmount = smoothstep(action.elapsed, 0, SPIKE_FADE_IN_SECONDS);
+      const { swing } = action;
+      this.swingProgress = swing ? Math.min(swing.elapsed / swing.contactAt, 1) : 0;
+      this.swingSince = swing ? swing.elapsed - swing.contactAt : -1;
+      if (swing) this.swingPoint.copy(swing.point);
     } else if (this.spikeAmount > 0) {
       this.spikeTime += deltaSeconds;
+      this.swingSince += deltaSeconds;
       const left = 1 - smoothstep(this.spikeTime, SPIKE_FADE_OUT.from, SPIKE_FADE_OUT.to);
       this.spikeAmount = Math.min(this.spikeAmount, left);
     }
+  }
+
+  /** Sends the swinging hand to the ball itself. Keeps the last aim after contact, for the follow-through to start from. */
+  private aimSwing(side: number): void {
+    const hasLeftBall = this.swingSince > SWING_HAND_SETTLE_SECONDS / 3;
+    if (this.swingProgress === 0 || hasLeftBall) return;
+    const [atContact] = SWING_KEYS;
+    toHandSpace(this.pose, this.swingPoint, ballAtHit);
+    ballAtHit.z += SWING_HAND_BEHIND_BALL;
+    this.swingOffset.set(
+      ballAtHit.x - side * atContact.hitX,
+      ballAtHit.y - atContact.hitY,
+      ballAtHit.z - atContact.hitZ,
+    );
   }
 
   /**

@@ -11,13 +11,14 @@ import {
   NET_POST_RADIUS,
   NET_TAPE_HEIGHT,
   NET_THICKNESS,
+  SPIKE_LINE_DISTANCE,
 } from './constants';
 
 const SHORE_Z = -13;        // where the sand meets the water, behind the far baseline
 const BEACH_EXTENT = 60;    // far enough that the camera never sees an edge
 const NET_MESH_SIZE = 0.12; // meters between the net's cords
 
-/** Builds the beach, boundary lines, center line, net, and posts as one group. */
+/** Builds the beach, boundary lines, center line, spike lines, net, and posts as one group. */
 export function createCourt(): THREE.Group {
   const court = new THREE.Group();
   court.name = 'court';
@@ -88,6 +89,8 @@ function createLines(): THREE.Mesh[] {
     makeLine(t, COURT_LENGTH + t, HALF_WIDTH, 0), // sideline (+X)
     makeLine(t, COURT_LENGTH + t, -HALF_WIDTH, 0), // sideline (-X)
     makeLine(COURT_WIDTH, t, 0, 0), // center line under the net (Z = 0)
+    makeLine(COURT_WIDTH, t, 0, SPIKE_LINE_DISTANCE), // where a spiker starts (+Z)
+    makeLine(COURT_WIDTH, t, 0, -SPIKE_LINE_DISTANCE), // where a spiker starts (-Z)
   ];
 }
 
