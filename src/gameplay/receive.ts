@@ -1,14 +1,24 @@
 import * as THREE from 'three';
 import { stepBall } from '../physics/ballPhysics';
 import { BallState, Point3, launchBall } from '../physics/ballState';
-import { DIVE, RECEIVE, TOUCH_LOCKOUT_SECONDS } from './actionConfig';
+import { NET_HEIGHT, NET_THICKNESS } from '../world/constants';
+import { DIVE, FREE_BALL, RECEIVE, TOUCH_LOCKOUT_SECONDS } from './actionConfig';
 import { findClosestApproach } from './ballPrediction';
-import { flightSeconds, velocityToArrive } from './launchSolver';
-import { ContactEvent, ContactVerdict, PlayerState, canTouch, forwardOf, sideSign } from './playerState';
+import { flightSeconds, secondsToClear, velocityToArrive } from './launchSolver';
+import { ContactEvent, ContactVerdict, PlayerState, canTouch, forwardOf, isThirdTouchNext, recordTouch, sideSign } from './playerState';
 
 const { lerp, clamp } = THREE.MathUtils;
 
-/** How a first touch is rated: standing or diving. */
+/** How well the ball came onto the platform, with the scores from 0 to 1. */
+interface PlatformTouch {
+  offset: THREE.Vector3; // of the ball from the middle of the platform
+  positioning: number;
+  timing: number;
+  quality: number;
+  isEarly: boolean;
+}
+
+/** How a touch with the platform is rated: standing or diving. */
 type PassRating = typeof RECEIVE | typeof DIVE;
 
 /** Starts a receive if one was pressed. The press may have waited in the queue, which counts as time gone by. */
@@ -42,8 +52,9 @@ export function updateReceive(player: PlayerState, ball: BallState, deltaSeconds
     const arrivesThisFrame = approach.time <= deltaSeconds;
     if (canReach && arrivesThisFrame && lead >= RECEIVE.timing.tooLate && lead <= RECEIVE.timing.tooEarly) {
       stepBall(ball, Math.max(approach.time, 0)); // bring the ball to the exact moment of contact
+      if (ball.landing !== null) return null; // it reached the sand first, so the rally is over
       player.action = { kind: 'recover', remaining: RECEIVE.recoverySeconds.contact };
-      return passToSetter(player, ball, approach.offset, lead, RECEIVE);
+      return playOffPlatform(player, ball, approach.offset, lead, RECEIVE);
     }
   }
 
@@ -64,8 +75,11 @@ function platformPoint(player: PlayerState): THREE.Vector3 {
   );
 }
 
-/** Sends the ball from the platform toward the setter, as well as `offset` and `lead` deserve. Also used by the dive. */
-export function passToSetter(
+/**
+ * Sends the ball off the platform as well as `offset` and `lead` deserve: to the setter, or over the net as a free
+ * ball if it is the third touch. Also used by the dive.
+ */
+export function playOffPlatform(
   player: PlayerState,
   ball: BallState,
   offset: THREE.Vector3,
@@ -75,15 +89,44 @@ export function passToSetter(
   const positioning = ratePositioning(offset.length(), rating);
   const timing = rateTiming(lead, rating);
   const quality = positioning * timing * rating.bestQuality;
+  const touch: PlatformTouch = { offset, positioning, timing, quality, isEarly: isEarly(lead, rating) };
 
-  const sign = sideSign(player.half);
   const from = ball.position;
+  const isFreeBall = isThirdTouchNext(player, ball);
+  const velocity = isFreeBall ? aimFreeBall(player, ball, touch) : aimPass(player, from, touch);
+  const along = Math.hypot(velocity.x, velocity.z) || 1;
+  launchBall(ball, velocity, {
+    x: (-velocity.z / along) * RECEIVE.backspin,
+    y: 0,
+    z: (velocity.x / along) * RECEIVE.backspin,
+  });
+
+  recordTouch(ball, player, 'receive');
+  player.touchLockout = TOUCH_LOCKOUT_SECONDS;
+  const event: ContactEvent = {
+    kind: 'receive',
+    position: from.clone(),
+    quality,
+    positioning,
+    timing,
+    lead,
+    verdict: isFreeBall ? 'free' : judge(touch),
+  };
+  player.lastContact = event;
+  return event;
+}
+
+/**
+ * Toward the setter. Each mistake has its own look, so a bad pass tells the player what went wrong:
+ * early drops short, late comes off flat, and a poorly positioned ball glances off to the side it was on.
+ */
+function aimPass(player: PlayerState, from: Point3, touch: PlatformTouch): Point3 {
+  const { offset, positioning, timing, quality } = touch;
+  const sign = sideSign(player.half);
   const to: Point3 = { x: RECEIVE.target.x, y: RECEIVE.target.height, z: sign * RECEIVE.target.netDistance };
   let apex = lerp(RECEIVE.apexHeight.worst, RECEIVE.apexHeight.best, quality);
 
-  // Each mistake has its own look, so a bad pass tells the player what went wrong:
-  // early drops short, late comes off flat, and a poorly positioned ball glances off to the side it was on.
-  if (isEarly(lead, rating)) {
+  if (touch.isEarly) {
     const covered = 1 - RECEIVE.earlyShortfall * (1 - timing);
     to.x = lerp(from.x, to.x, covered);
     to.z = lerp(from.z, to.z, covered);
@@ -94,28 +137,25 @@ export function passToSetter(
   to.x += offset.x * glance;
   to.z += offset.z * glance;
   to.z = sign * Math.max(to.z * sign, RECEIVE.minNetDistance);
+  return velocityToArrive(from, to, flightSeconds(from.y, apex, to.y));
+}
 
-  const velocity = velocityToArrive(from, to, flightSeconds(from.y, apex, to.y));
-  const along = Math.hypot(velocity.x, velocity.z) || 1;
-  launchBall(ball, velocity, {
-    x: (-velocity.z / along) * RECEIVE.backspin,
-    y: 0,
-    z: (velocity.x / along) * RECEIVE.backspin,
-  });
-
-  ball.lastTouch = { kind: 'receive', half: player.half, by: player };
-  player.touchLockout = TOUCH_LOCKOUT_SECONDS;
-  const event: ContactEvent = {
-    kind: 'receive',
-    position: from.clone(),
-    quality,
-    positioning,
-    timing,
-    lead,
-    verdict: judge(positioning, timing, isEarly(lead, rating)),
+/** High and deep over the net, a little toward the middle so that it stays in. */
+function aimFreeBall(player: PlayerState, ball: BallState, { offset, positioning, quality }: PlatformTouch): Point3 {
+  const from = ball.position;
+  const { apexHeight, netClearance, towardMiddle, deflection, depthPerNetDistance, minDepth } = FREE_BALL;
+  const usualDepth = lerp(FREE_BALL.depth.worst, FREE_BALL.depth.best, quality);
+  const depth = Math.min(usualDepth, Math.max(Math.abs(from.z) * depthPerNetDistance, minDepth));
+  const to: Point3 = {
+    x: from.x * (1 - towardMiddle) + offset.x * deflection * (1 - positioning),
+    y: ball.radius,
+    z: -sideSign(player.half) * depth,
   };
-  player.lastContact = event;
-  return event;
+  const seconds = Math.max(
+    flightSeconds(from.y, apexHeight, to.y),
+    secondsToClear(from, to, NET_HEIGHT + ball.radius + netClearance, ball.radius + NET_THICKNESS / 2),
+  );
+  return velocityToArrive(from, to, seconds);
 }
 
 function ratePositioning(distance: number, { perfectRadius, maxReach, qualityAtMaxReach }: PassRating): number {
@@ -136,10 +176,10 @@ function isEarly(lead: number, rating: PassRating): boolean {
 }
 
 /** Judged by how well it was done, so a dive can be perfect even though its pass never quite is. */
-function judge(positioning: number, timing: number, isEarlyPress: boolean): ContactVerdict {
+function judge({ positioning, timing, isEarly }: PlatformTouch): ContactVerdict {
   const quality = positioning * timing;
   if (quality >= 0.85) return 'perfect';
   if (quality >= 0.6) return 'good';
   if (positioning < timing) return 'stretched';
-  return isEarlyPress ? 'early' : 'late';
+  return isEarly ? 'early' : 'late';
 }

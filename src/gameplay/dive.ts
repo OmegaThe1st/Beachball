@@ -3,8 +3,8 @@ import { stepBall } from '../physics/ballPhysics';
 import { BallState } from '../physics/ballState';
 import { DIVE } from './actionConfig';
 import { findClosestApproach, secondsToFallTo } from './ballPrediction';
-import { ContactEvent, DiveAction, PlayerState, canTouch, forwardOf } from './playerState';
-import { passToSetter } from './receive';
+import { ContactEvent, DiveAction, PlayerState, canTouch, forwardOf, sideSign } from './playerState';
+import { playOffPlatform } from './receive';
 
 const { lerp, smoothstep } = THREE.MathUtils;
 
@@ -13,9 +13,9 @@ const ABOVE_SAND = 0.02; // meters. A ball lower than this counts as down, so a 
 
 /**
  * Starts a dive if one was pressed. The run carries on into it and the legs add a push toward the held
- * direction, so momentum decides how far it goes. Standing still with no direction held, it goes straight ahead.
+ * direction, so momentum decides how far it can go. Standing still with no direction held, it goes straight ahead.
  */
-export function tryStartDive(player: PlayerState): boolean {
+export function tryStartDive(player: PlayerState, ball: BallState): boolean {
   if (player.commands.take('dive') === null) return false;
   const { commands, velocity } = player;
   const push = new THREE.Vector3(commands.moveX, 0, commands.moveZ);
@@ -26,11 +26,28 @@ export function tryStartDive(player: PlayerState): boolean {
   }
   push.normalize();
   velocity.addScaledVector(push, DIVE.push);
+  aimAtBall(player, ball);
 
   // A push straight against the run can cancel it out, which leaves only the push to say where to go.
   const direction = velocity.length() > 0.1 ? velocity.clone().normalize() : push;
   player.action = { kind: 'dive', elapsed: 0, direction: { x: direction.x, z: direction.z }, reach: new THREE.Vector3() };
   return true;
+}
+
+/** Turns and shortens a dive that goes roughly toward the ball, so the platform gets there with it. Never lengthens it. */
+function aimAtBall({ position, velocity, half }: PlayerState, ball: BallState): void {
+  if (ball.landing !== null || ball.phase === 'guided') return;
+  const { timing, platform, aim } = DIVE;
+  const untilLow = secondsToFallTo(ball, platform.full.height) ?? 0;
+  const time = THREE.MathUtils.clamp(untilLow, timing.perfectFrom, timing.tooEarly);
+  const way = ball.position.clone().addScaledVector(ball.velocity, time);
+  if (way.z * sideSign(half) <= 0) return; // still on the other side by then
+  way.sub(position).setY(0);
+  if (way.angleTo(velocity) > aim.maxTurn) return; // the player wants to go somewhere else
+
+  const needed = (way.length() - divePlatformAt(time).forward) / time;
+  const speed = velocity.length();
+  velocity.copy(way).setLength(Math.min(Math.max(needed, aim.minSpeed), speed));
 }
 
 /** Runs one frame of a dive: the flight, where the ball can be played, then the slide and getting up. */
@@ -74,7 +91,7 @@ function tryPass(player: PlayerState, action: DiveAction, ball: BallState, delta
   action.reach.copy(approach.offset); // the arms start going to the ball
   if (approach.time > deltaSeconds) return null;
   stepBall(ball, approach.time); // bring the ball to the exact moment of contact
-  return passToSetter(player, ball, approach.offset, action.elapsed + approach.time, DIVE);
+  return playOffPlatform(player, ball, approach.offset, action.elapsed + approach.time, DIVE);
 }
 
 function platformPoint({ position }: PlayerState, { direction }: DiveAction, elapsed: number): THREE.Vector3 {

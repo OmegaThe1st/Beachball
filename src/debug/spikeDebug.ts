@@ -7,6 +7,7 @@ import { PlayerState } from '../gameplay/playerState';
 import { SECONDS_TO_PEAK, secondsSinceTakeoff } from '../gameplay/spike';
 import { CpuController } from '../input/cpuController';
 import { BallState } from '../physics/ballState';
+import { createDebugPanel, onDebugKey, onDebugOff } from './debugMode';
 
 /** N and M fix what the CPU setters of both teams set, or leave it to them. */
 export function installSpikeDebug(
@@ -19,22 +20,19 @@ export function installSpikeDebug(
   let swingText = '-';
   let isMeasured = true;
 
-  window.addEventListener('keydown', (event) => {
-    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-    const position = event.code === 'KeyN' ? nextOrAny(SET_POSITIONS, cpu.setPosition) : cpu.setPosition;
-    const tempo = event.code === 'KeyM' ? nextOrAny(SET_TEMPOS, cpu.setTempo) : cpu.setTempo;
+  onDebugKey((code) => {
+    const position = code === 'KeyN' ? nextOrAny(SET_POSITIONS, cpu.setPosition) : cpu.setPosition;
+    const tempo = code === 'KeyM' ? nextOrAny(SET_TEMPOS, cpu.setTempo) : cpu.setTempo;
     for (const setter of setters) {
       setter.setPosition = position;
       setter.setTempo = tempo;
     }
   });
+  onDebugOff(() => {
+    for (const setter of setters) setter.setPosition = setter.setTempo = null;
+  });
 
-  const overlay = document.createElement('pre');
-  overlay.className = 'debug-panel';
-  overlay.style.cssText =
-    'position:fixed;bottom:8px;right:8px;margin:0;padding:8px 10px;background:rgba(0,0,0,0.6);color:#fff;' +
-    'font:12px/1.4 monospace;pointer-events:none;border-radius:4px;white-space:pre;min-width:270px;';
-  document.body.appendChild(overlay);
+  const overlay = createDebugPanel('bottom:8px;right:8px;min-width:270px;');
 
   /** Compares the top of the jump with the moment the ball comes down to hitting height. */
   const measureJump = (sincePeak: number): string => {

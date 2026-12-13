@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { stepBall } from '../physics/ballPhysics';
 import { BallState, Point3, launchBall } from '../physics/ballState';
 import { GRAVITY, NET_HEIGHT } from '../world/constants';
-import { BLOCK, TOUCH_LOCKOUT_SECONDS } from './actionConfig';
+import { BLOCK, MAX_TOUCHES, TOUCH_LOCKOUT_SECONDS } from './actionConfig';
 import { flightSeconds, velocityToArrive } from './launchSolver';
-import { BlockAction, ContactEvent, ContactVerdict, PlayerState, sideSign } from './playerState';
+import { BlockAction, ContactEvent, ContactVerdict, PlayerState, recordTouch, sideSign } from './playerState';
 
 const { lerp, clamp, smoothstep } = THREE.MathUtils;
 
@@ -12,7 +12,8 @@ const { lerp, clamp, smoothstep } = THREE.MathUtils;
 export function isBlockTime(player: PlayerState, ball: BallState): boolean {
   const touch = ball.lastTouch;
   if (touch === null || ball.landing !== null || touch.half === player.half) return false;
-  return touch.kind === 'receive' || touch.kind === 'set' || touch.kind === 'spike';
+  if (touch.kind === 'spike') return true;
+  return (touch.kind === 'receive' || touch.kind === 'set') && touch.number < MAX_TOUCHES; // a free ball is not an attack
 }
 
 /** Starts loading the legs if the player pressed for it near the net. The jump comes when the key is let go. */
@@ -128,7 +129,7 @@ function hit(player: PlayerState, ball: BallState, cover: number, offset: number
   }
   launchBall(ball, velocityToArrive(from, to, seconds), { x: sign * BLOCK.spin, y: 0, z: 0 });
 
-  ball.lastTouch = { kind: 'block', half: player.half, by: player };
+  recordTouch(ball, player, 'block');
   player.touchLockout = TOUCH_LOCKOUT_SECONDS;
   const event: ContactEvent = {
     kind: 'block',

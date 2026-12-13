@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { stepBall } from '../physics/ballPhysics';
-import { BallState, Point3, launchBall } from '../physics/ballState';
-import { GRAVITY, NET_HEIGHT } from '../world/constants';
+import { BallState, CourtHalf, Point3, launchBall } from '../physics/ballState';
+import { GRAVITY, NET_HEIGHT, SPIKE_LINE_DISTANCE } from '../world/constants';
 import { SET, SPIKE, SetTempo, TOUCH_LOCKOUT_SECONDS } from './actionConfig';
+import { secondsToFallTo } from './ballPrediction';
 import { followCurve } from './curve';
 import { secondsToClear, velocityToArrive } from './launchSolver';
 import {
@@ -15,6 +16,7 @@ import {
   Swing,
   canTouch,
   dutyOf,
+  recordTouch,
   sideSign,
 } from './playerState';
 
@@ -235,14 +237,12 @@ function hit(player: PlayerState, tempo: SetTempo, swing: Swing, ball: BallState
 
   // Early floats long, late is driven down toward the net, off-center glances to the side it was on,
   // and everything that costs quality costs speed.
-  const sign = sideSign(player.half);
   const from = ball.position;
-  const aim = aimOf(player);
-  const depth = aim === 0 ? SPIKE.depth : SPIKE.angled.depth;
+  const target = shotTarget(player.half, from.x, aimOf(player));
   const to: Point3 = {
-    x: (aim === 0 ? from.x : aim * SPIKE.angled.x) + swing.offset.x * SPIKE.deflection * (1 - alignment),
+    x: target.x + swing.offset.x * SPIKE.deflection * (1 - alignment),
     y: ball.radius,
-    z: -sign * (depth + SPIKE.earlyOvershoot * early),
+    z: target.z - sideSign(player.half) * SPIKE.earlyOvershoot * early,
   };
   // The same speed whichever way it goes, so a longer way takes longer.
   const way = Math.hypot(to.x - from.x, to.z - from.z) / (SPIKE.depth + SET.target.netDistance);
@@ -259,7 +259,7 @@ function hit(player: PlayerState, tempo: SetTempo, swing: Swing, ball: BallState
     z: (-velocity.x / along) * SPIKE.topspin,
   });
 
-  ball.lastTouch = { kind: 'spike', half: player.half, by: player };
+  recordTouch(ball, player, 'spike');
   player.touchLockout = TOUCH_LOCKOUT_SECONDS;
   const event: ContactEvent = {
     kind: 'spike',
@@ -274,11 +274,27 @@ function hit(player: PlayerState, tempo: SetTempo, swing: Swing, ball: BallState
   return event;
 }
 
+/** The way a shot goes in world x: toward the sideline at -x, straight, or toward the one at +x. */
+type Aim = -1 | 0 | 1;
+
+/** Where a clean spike hit at `fromX` comes down on the other side. */
+export function shotTarget(half: CourtHalf, fromX: number, aim: Aim): { x: number; z: number } {
+  const sign = sideSign(half);
+  if (aim === 0) return { x: fromX, z: -sign * SPIKE.depth };
+  return { x: aim * SPIKE.angled.x, z: -sign * SPIKE.angled.depth };
+}
+
+/** The aims that make a difference. From the side of the court, the near sideline is the same as straight. */
+export function usefulAims(fromX: number): Aim[] {
+  if (Math.abs(fromX) < SPIKE.angled.x / 2) return [-1, 0, 1];
+  return [0, fromX > 0 ? -1 : 1];
+}
+
 /**
  * Where the shot goes: toward the sideline at -x, straight, or toward the one at +x. Read at the moment of
  * contact, from the direction being held: a spiker in the air has no other use for it.
  */
-function aimOf({ commands }: PlayerState): -1 | 0 | 1 {
+function aimOf({ commands }: PlayerState): Aim {
   if (Math.abs(commands.moveX) < 0.5) return 0;
   return commands.moveX > 0 ? 1 : -1;
 }
@@ -332,8 +348,44 @@ export function availableSet({ teammate }: PlayerState, ball: BallState): SetCho
   return lastSet !== null && lastSet.touch === ball.lastTouch ? lastSet.choice : null;
 }
 
+/** Where to wait for the approach: on the spiking line, in front of the chosen position. */
+export function approachStart(player: PlayerState, choice: SetChoice): THREE.Vector3 {
+  return takeoffSpot(player, choice).setZ(sideSign(player.half) * SPIKE_LINE_DISTANCE);
+}
+
+/**
+ * Seconds until the teammate's set comes down to hitting height, or null if none is coming. While the pass
+ * is still in the air, it assumes that the setter gets there.
+ */
+export function secondsUntilHit(
+  { teammate }: PlayerState,
+  ball: BallState,
+  { tempo }: { tempo: SetTempo },
+): number | null {
+  if (ball.lastTouch?.kind === 'set') return secondsToFallTo(ball, SET.target.height);
+  if (teammate === null || teammate.setChoice === null) return null;
+  const { action } = teammate;
+  const isInHands = action.kind === 'set' && action.phase === 'contact';
+  const untilHands = isInHands ? -action.elapsed : secondsToFallTo(ball, SET.hands.height);
+  return untilHands === null ? null : untilHands + SET.contactSeconds + SET.flightSeconds[tempo];
+}
+
+/** Seconds until the best moment to start the approach. Negative = it has passed. null = no set is coming. */
+export function secondsUntilApproach(player: PlayerState, ball: BallState, choice: SetChoice): number | null {
+  const untilHit = secondsUntilHit(player, ball, choice);
+  return untilHit === null ? null : untilHit - SPIKE.groundSeconds[choice.tempo] - SECONDS_TO_PEAK;
+}
+
+/** There is a set to go for, and it is not too late to start. */
+export function canStillAttack(player: PlayerState, ball: BallState): boolean {
+  const choice = availableSet(player, ball);
+  if (choice === null) return false;
+  const wait = secondsUntilApproach(player, ball, choice);
+  return wait === null || wait >= -SPIKE.missedApproachSeconds;
+}
+
 /** Where to leave the sand so the hitting shoulder is behind the ball at the top of the jump. */
-export function takeoffSpot(player: PlayerState, choice: SetChoice): THREE.Vector3 {
+function takeoffSpot(player: PlayerState, choice: SetChoice): THREE.Vector3 {
   const sign = sideSign(player.half);
   const { x, z } = contactPoint(player);
   return new THREE.Vector3(

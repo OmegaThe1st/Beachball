@@ -22,8 +22,11 @@ export function updatePlayerActions(player: PlayerState, ball: BallState, deltaS
   updateSetChoice(player, ball);
   if (player.action.kind === 'free') {
     const hasStarted =
-      tryStartBlock(player, ball) || tryStartSpike(player, ball) || tryStartDive(player) || tryStartReceive(player);
+      tryStartBlock(player, ball) || tryStartSpike(player, ball) || tryStartDive(player, ball) || tryStartReceive(player);
     if (!hasStarted) tryStartSet(player, ball);
+  } else if (player.action.kind === 'set' && player.action.phase === 'ready') {
+    // Hands that only went up in case the pass comes within reach must not block a save.
+    if (!tryStartDive(player, ball)) tryStartReceive(player);
   }
 
   const contact =

@@ -1,0 +1,58 @@
+import { ActionCommand } from '../gameplay/commands';
+import { PlayerState, isThirdTouchNext } from '../gameplay/playerState';
+import { HumanController } from '../input/humanController';
+import { BallState } from '../physics/ballState';
+
+const LABELS: Record<ActionCommand, string> = {
+  serve: 'Toss, then hit',
+  receive: 'Receive',
+  dive: 'Dive',
+  spike: 'Approach, then hit',
+  block: 'Hold to block',
+  cyclePosition: 'Set position',
+  cycleTempo: 'Set tempo',
+};
+
+/** Shows what the keys do right now. It asks the controller, so it always matches the real bindings. */
+export class KeyHints {
+  private readonly element = document.createElement('div');
+  private shown = '';
+
+  constructor(
+    private readonly player: PlayerState,
+    private readonly controller: HumanController,
+  ) {
+    this.element.style.cssText =
+      'position:fixed;left:20px;bottom:20px;pointer-events:none;display:none;padding:10px 12px;border-radius:14px;' +
+      'background:rgba(16,24,40,0.6);color:#fff;font:600 13px/1 system-ui,sans-serif;';
+    document.body.appendChild(this.element);
+  }
+
+  setVisible(isVisible: boolean): void {
+    this.element.style.display = isVisible ? 'grid' : 'none';
+    this.element.style.gap = '7px';
+  }
+
+  update(ball: BallState): void {
+    const move: [string, string] = this.player.action.kind === 'serve' ? ['A D', 'Aim'] : ['WASD', 'Move'];
+    const actions = Object.entries(this.controller.bindings()).map(([code, command]): [string, string] => [
+      code.replace('Key', ''),
+      command === 'receive' && isThirdTouchNext(this.player, ball) ? 'Free ball' : LABELS[command],
+    ]);
+    const hints = [move, ...actions, ['Esc', 'Pause']];
+
+    const text = hints.join();
+    if (text === this.shown) return; // only touch the page when something changed
+    this.shown = text;
+    this.element.replaceChildren(
+      ...hints.map(([key, label]) => {
+        const row = document.createElement('div');
+        const cap = document.createElement('span');
+        cap.textContent = key;
+        cap.style.cssText = 'display:inline-block;width:52px;color:#ffe066;font-weight:800;';
+        row.append(cap, label);
+        return row;
+      }),
+    );
+  }
+}

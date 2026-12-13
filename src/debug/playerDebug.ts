@@ -6,23 +6,18 @@ import { isBlockTime, loadPower } from '../gameplay/block';
 import { startServe } from '../gameplay/serve';
 import { BlockAction, PlayerState, dutyOf, setRole } from '../gameplay/playerState';
 import { BallState } from '../physics/ballState';
+import { createDebugPanel, onDebugKey } from './debugMode';
 
 export function installPlayerDebug(player: PlayerState, clock: GameClock, ball: BallState): void {
-  window.addEventListener('keydown', (event) => {
-    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.code === 'KeyF') startServe(player, ball);
-    if (event.code !== 'KeyP') return;
+  onDebugKey((code) => {
+    if (code === 'KeyF') startServe(player, ball);
+    if (code !== 'KeyP') return;
     const previous = player.role;
     setRole(player, previous === 'setter' ? 'spiker' : 'setter');
     if (player.teammate) setRole(player.teammate, previous); // a team always has one of each
   });
 
-  const overlay = document.createElement('pre');
-  overlay.className = 'debug-panel';
-  overlay.style.cssText =
-    'position:fixed;top:8px;right:8px;margin:0;padding:8px 10px;background:rgba(0,0,0,0.6);color:#fff;' +
-    'font:12px/1.4 monospace;pointer-events:none;border-radius:4px;white-space:pre;min-width:270px;';
-  document.body.appendChild(overlay);
+  const overlay = createDebugPanel('top:8px;right:8px;min-width:270px;');
 
   const KEYS = {
     setter: 'Space receive, J position, K tempo',

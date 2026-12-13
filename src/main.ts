@@ -9,18 +9,24 @@ import { HumanController } from './input/humanController';
 import { CpuController } from './input/cpuController';
 import { CPU } from './gameplay/actionConfig';
 import { isLandingDive } from './gameplay/dive';
-import { startServe } from './gameplay/serve';
+import { Match } from './gameplay/match';
 import { updatePlayerActions } from './gameplay/playerActions';
-import { ContactEvent, PlayerState, createPlayerState } from './gameplay/playerState';
+import { ContactEvent, PlayerState, createPlayerState, setRole } from './gameplay/playerState';
 import { updatePlayerMovement } from './systems/playerMovement';
 import { updatePlayerFacing } from './systems/playerFacing';
 import { BallVisual } from './entities/ball';
+import { AttackGuide } from './effects/attackGuide';
 import { ContactEffects } from './effects/contactEffects';
 import { LandingMarker } from './effects/landingMarker';
+import { ChoiceLabel } from './ui/choiceLabel';
 import { ContactPopup } from './ui/contactPopup';
+import { KeyHints } from './ui/keyHints';
+import { GameMode, Menu } from './ui/menu';
+import { Scoreboard, TEAMS } from './ui/scoreboard';
 import { SetChoicePanel } from './ui/setChoicePanel';
 import { createBallState } from './physics/ballState';
 import { stepBall } from './physics/ballPhysics';
+import { setDebugActive } from './debug/debugMode';
 import { installBallDebug } from './debug/ballDebug';
 import { installPlayerDebug } from './debug/playerDebug';
 import { installSpikeDebug } from './debug/spikeDebug';
@@ -57,13 +63,17 @@ for (const { visual } of players) scene.add(visual.object);
 
 // Ball: physics state and a separate visual that only reads it.
 const ballState = createBallState({ x: 0, y: 1.5, z: 6 }, BALL_RADIUS);
-startServe(human, ballState);
+const match = new Match({ human: [human, teammate], ai: [opponent, opponentSetter] }, ballState);
+match.restart();
 const ballVisual = new BallVisual(BALL_RADIUS);
 const landingMarker = new LandingMarker();
+const attackGuide = new AttackGuide();
 const contactEffects = new ContactEffects();
 const contactPopup = new ContactPopup(container);
+const choiceLabel = new ChoiceLabel(container);
 const setChoicePanel = new SetChoicePanel();
-scene.add(ballVisual.object, landingMarker.object, contactEffects.object);
+const scoreboard = new Scoreboard();
+scene.add(ballVisual.object, landingMarker.object, attackGuide.object, contactEffects.object);
 
 /** Everything the player sees and feels when the ball is hit. Cleaner contacts hit harder; a set is soft. */
 function showContact(player: PlayerState, contact: ContactEvent): void {
@@ -101,6 +111,26 @@ installPlayerDebug(human, clock, ballState); // temporary readout
 installSpikeDebug(human, [cpuController, opponentSetterController], ballState); // temporary choice of practice sets
 const viewDebug = installViewDebug(gameCamera.camera); // temporary camera comparison
 
+// The start, pause and result screens. The mode is null on the start screen, where everyone just stands ready.
+let mode: GameMode | null = null;
+const keyHints = new KeyHints(human, humanController);
+const menu = new Menu({
+  start(newMode, role) {
+    setRole(human, role);
+    setRole(teammate, role === 'setter' ? 'spiker' : 'setter');
+    switchMode(newMode);
+  },
+  quit: () => switchMode(null),
+});
+
+function switchMode(newMode: GameMode | null): void {
+  mode = newMode;
+  setDebugActive(mode === 'practice');
+  keyHints.setVisible(mode === 'match');
+  scoreboard.setVisible(mode === 'match');
+  match.restart();
+}
+
 // Resize: update the renderer and the camera's shape so nothing stretches.
 window.addEventListener('resize', () => {
   const width = container.clientWidth;
@@ -113,14 +143,21 @@ window.addEventListener('resize', () => {
 // Loop
 startGameLoop(
   (realDeltaSeconds) => {
+    if (menu.isPaused) return;
     const deltaSeconds = clock.tick(realDeltaSeconds); // game time: everything below uses this
 
     // Order matters: controllers write commands, then players act on them, then the ball moves,
     // and the visuals copy the result.
-    humanController.update();
-    cpuController.update(deltaSeconds);
-    opponentController.update(deltaSeconds);
-    opponentSetterController.update(deltaSeconds);
+    if (mode === 'match') match.update(deltaSeconds); // in practice the debug keys bring the next ball
+    if (mode === 'match' && match.isOver && match.winner && !menu.isOpen) {
+      menu.showResult(`${TEAMS[match.winner].name} wins ${match.score.human} - ${match.score.ai}`);
+    }
+    if (mode !== null) {
+      humanController.update();
+      cpuController.update(deltaSeconds);
+      opponentController.update(deltaSeconds);
+      opponentSetterController.update(deltaSeconds);
+    }
     let isHit = false;
     for (const { state } of players) {
       const contact = updatePlayerActions(state, ballState, deltaSeconds);
@@ -137,9 +174,13 @@ startGameLoop(
     ballVisual.update(ballState, deltaSeconds);
     landingMarker.update(ballState, human, deltaSeconds);
     gameCamera.update(human, ballState, deltaSeconds);
+    attackGuide.update(human, ballState, viewDebug.activeCamera(), deltaSeconds);
     contactEffects.update(gameCamera.camera, deltaSeconds);
     contactPopup.update(gameCamera.camera, deltaSeconds);
+    choiceLabel.update(human, ballState, gameCamera.camera);
     setChoicePanel.update(human, deltaSeconds);
+    scoreboard.update(match);
+    keyHints.update(ballState);
 
     for (const { state } of players) state.commands.endFrame(deltaSeconds);
     input.endFrame(); // clear "just pressed / just released" for the next frame

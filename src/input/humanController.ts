@@ -46,7 +46,8 @@ export class HumanController {
     }
   }
 
-  private bindings(): Record<string, ActionCommand> {
+  /** What each key does right now. */
+  bindings(): Record<string, ActionCommand> {
     const { player, ball } = this;
     if (player.action.kind === 'serve') return SERVE_BINDINGS;
     if (isBlockTime(player, ball)) return DEFENSE_BINDINGS;

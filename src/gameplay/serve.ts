@@ -6,22 +6,17 @@ import { SERVE, TOUCH_LOCKOUT_SECONDS } from './actionConfig';
 import { secondsToFallTo } from './ballPrediction';
 import { followCurve } from './curve';
 import { flightSeconds, secondsToClear, velocityToArrive } from './launchSolver';
-import { ContactEvent, ContactVerdict, PlayerState, ServeAction, Swing, sideSign, yawToNet } from './playerState';
+import { ContactEvent, ContactVerdict, PlayerState, ServeAction, Swing, placePlayer, recordTouch, sideSign } from './playerState';
 
 const { lerp, clamp, smoothstep } = THREE.MathUtils;
 
 /** Puts the ball in a player's hands behind the baseline, whatever either was doing. Starts a rally. */
 export function startServe(player: PlayerState, ball: BallState): void {
   const sign = sideSign(player.half);
-  player.position.set(sign * SERVE.start.x, 0, sign * (HALF_LENGTH + SERVE.start.behindLine));
-  player.velocity.set(0, 0, 0);
-  player.yaw = yawToNet(player.half);
-  player.touchLockout = 0;
-  player.commands.clearQueue();
+  placePlayer(player, sign * SERVE.start.x, sign * (HALF_LENGTH + SERVE.start.behindLine));
   resetBall(ball, fromFeet(player, SERVE.hold));
   ball.phase = 'guided';
-  ball.lastTouch = { kind: 'serve', half: player.half, by: player };
-  const touch = ball.lastTouch;
+  const touch = recordTouch(ball, player, 'serve');
   player.action = { kind: 'serve', phase: 'hold', elapsed: 0, startZ: player.position.z, touch, swing: null };
 }
 

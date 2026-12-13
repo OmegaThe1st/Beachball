@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { applyFrustum, createCamera } from '../core/camera';
+import { onDebugKey, onDebugOff, togglePanels } from './debugMode';
 
 export interface ViewDebug {
   activeCamera(): THREE.Camera;
@@ -12,17 +13,13 @@ export interface ViewDebug {
 export function installViewDebug(gameCamera: THREE.PerspectiveCamera): ViewDebug {
   const oldCamera = createCamera(gameCamera.aspect);
   let useOldCamera = false;
-  let arePanelsHidden = false;
 
-  window.addEventListener('keydown', (event) => {
-    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.code === 'KeyC') useOldCamera = !useOldCamera;
-    if (event.code === 'KeyH') {
-      arePanelsHidden = !arePanelsHidden;
-      for (const panel of document.querySelectorAll<HTMLElement>('.debug-panel')) {
-        panel.style.display = arePanelsHidden ? 'none' : 'block';
-      }
-    }
+  onDebugKey((code) => {
+    if (code === 'KeyC') useOldCamera = !useOldCamera;
+    if (code === 'KeyH') togglePanels();
+  });
+  onDebugOff(() => {
+    useOldCamera = false;
   });
 
   return {

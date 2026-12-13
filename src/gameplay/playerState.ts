@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BallState, BallTouch, CourtHalf } from '../physics/ballState';
-import { SetPosition, SetTempo } from './actionConfig';
+import { MAX_TOUCHES, SetPosition, SetTempo } from './actionConfig';
 import { PlayerCommands } from './commands';
 
 export type PlayerRole = 'setter' | 'spiker';
@@ -123,6 +123,7 @@ export type ContactVerdict =
   | 'early'
   | 'late'
   | 'stretched'
+  | 'free' // a third touch played over the net with the platform, however well
   | 'low' // a spike hit well below the top of the jump
   // What became of a blocked ball: straight back down, slowed down, or off the edge of the hands.
   | 'stuff'
@@ -185,6 +186,18 @@ export function createPlayerState(half: CourtHalf, role: PlayerRole, x: number, 
   };
 }
 
+/** Puts a player somewhere at rest, facing the net, whatever they were doing. */
+export function placePlayer(player: PlayerState, x: number, z: number): void {
+  player.position.set(x, 0, z);
+  player.velocity.set(0, 0, 0);
+  player.yaw = yawToNet(player.half);
+  player.action = { kind: 'free' };
+  player.touchLockout = 0;
+  player.commands.moveX = 0;
+  player.commands.moveZ = 0;
+  player.commands.clearQueue();
+}
+
 /** Changes role. Waiting presses are dropped, because the same key means something else in the new role. */
 export function setRole(player: PlayerState, role: PlayerRole): void {
   player.role = role;
@@ -202,7 +215,7 @@ export function dutyOf(player: PlayerState, ball: BallState): PlayerRole {
   if (touch === null || touch.by === null || teammate === null) return role;
   const [setter, spiker] = role === 'setter' ? [player, teammate] : [teammate, player];
   const isSwapped =
-    (touch.kind === 'receive' && touch.by === setter) || (touch.kind === 'set' && touch.by === spiker);
+    (touch.kind === 'receive' && touch.number === 1 && touch.by === setter) || (touch.kind === 'set' && touch.by === spiker);
   if (!isSwapped) return role;
   return role === 'setter' ? 'spiker' : 'setter';
 }
@@ -212,15 +225,34 @@ export function sideSign(half: CourtHalf): 1 | -1 {
   return half === 'human' ? 1 : -1;
 }
 
+/** Writes down that a player played the ball. Every action that hits it has to call this. */
+export function recordTouch(ball: BallState, player: PlayerState, kind: BallTouch['kind']): BallTouch {
+  const isCounted = kind !== 'serve' && kind !== 'block';
+  const number = isCounted ? touchesOf(player, ball) + 1 : 0;
+  ball.lastTouch = { kind, half: player.half, by: player, number };
+  return ball.lastTouch;
+}
+
+/** How many of its three touches the player's team has used. */
+export function touchesOf({ half }: PlayerState, { lastTouch }: BallState): number {
+  return lastTouch?.half === half ? lastTouch.number : 0;
+}
+
+/** Only one touch is left, so the ball has to go over the net now. */
+export function isThirdTouchNext(player: PlayerState, ball: BallState): boolean {
+  return ball.landing === null && touchesOf(player, ball) === MAX_TOUCHES - 1;
+}
+
 /**
- * The ball is live, on the player's own side, and someone else touched it last: nobody plays it twice in a row.
+ * The ball is live, on the player's own side, and someone else touched it last: nobody plays it twice in a row,
+ * and a team has three touches.
  * A block does not count as a touch, so the blocker may play the ball again.
  */
 export function canTouch(player: PlayerState, ball: BallState): boolean {
   const isOnOwnSide = ball.position.z * sideSign(player.half) > 0;
   const isLive = ball.landing === null && ball.phase !== 'guided';
   const isOwnTouch = ball.lastTouch?.by === player && ball.lastTouch.kind !== 'block';
-  return isOnOwnSide && isLive && !isOwnTouch && player.touchLockout <= 0;
+  return isOnOwnSide && isLive && !isOwnTouch && touchesOf(player, ball) < MAX_TOUCHES && player.touchLockout <= 0;
 }
 
 /** The yaw that faces straight at the net. */

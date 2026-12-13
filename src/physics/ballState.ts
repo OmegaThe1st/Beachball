@@ -32,6 +32,7 @@ export interface BallTouch {
   kind: 'serve' | 'receive' | 'set' | 'spike' | 'block';
   half: CourtHalf;
   by: object | null; // the player, only ever compared. null = a debug ball
+  number: number;    // which of the team's three touches it is. 0 = a serve or a block, which do not count
 }
 
 /**

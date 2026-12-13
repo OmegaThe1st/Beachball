@@ -5,6 +5,8 @@ import { GRAVITY } from '../world/constants';
 //   position(t) = from + velocity * t - 0.5 * GRAVITY * t^2 (vertical only)
 // and choosing where it goes and how long it takes fixes the velocity completely.
 
+const MIN_WAY_TO_NET = 0.05; // meters. Closer than this, no arc would be steep enough
+
 /** The velocity that takes the ball from `from` to `to` in exactly `seconds`. */
 export function velocityToArrive(from: Point3, to: Point3, seconds: number): Point3 {
   return {
@@ -25,10 +27,12 @@ export function flightSeconds(fromHeight: number, apexHeight: number, toHeight: 
 
 /**
  * The shortest flight from `from` to `to` that still crosses the net plane at `height`. A slower ball
- * arcs higher in between. 0 = even a straight line clears it.
+ * arcs higher in between. 0 = even a straight line clears it. With `before`, it is already that high this many
+ * meters in front of the net, which a ball rising close to the net needs so as not to brush it.
  */
-export function secondsToClear(from: Point3, to: Point3, height: number): number {
-  const share = from.z / (from.z - to.z); // of the way, where the net is
+export function secondsToClear(from: Point3, to: Point3, height: number, before = 0): number {
+  const way = Math.max(Math.abs(from.z) - before, MIN_WAY_TO_NET);
+  const share = way / Math.abs(from.z - to.z); // of the way, where it has to be that high
   const missing = height - (from.y + (to.y - from.y) * share);
   return missing <= 0 ? 0 : Math.sqrt((2 * missing) / (GRAVITY * share * (1 - share)));
 }

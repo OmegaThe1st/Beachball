@@ -5,7 +5,7 @@ import { SET, SET_POSITIONS, SET_TEMPOS, TOUCH_LOCKOUT_SECONDS } from './actionC
 import { secondsToFallTo } from './ballPrediction';
 import { followCurve } from './curve';
 import { velocityToArrive } from './launchSolver';
-import { ContactEvent, ContactVerdict, PlayerState, SetAction, SetChoice, canTouch, dutyOf, forwardOf, sideSign } from './playerState';
+import { ContactEvent, ContactVerdict, PlayerState, SetAction, SetChoice, canTouch, dutyOf, forwardOf, recordTouch, sideSign } from './playerState';
 
 const { lerp, clamp } = THREE.MathUtils;
 
@@ -91,6 +91,7 @@ function isSettable(player: PlayerState, ball: BallState): boolean {
     dutyOf(player, ball) === 'setter' &&
     ball.landing === null &&
     lastTouch?.kind === 'receive' &&
+    lastTouch.number === 1 && // the third touch has to go over
     lastTouch.half === player.half &&
     lastTouch.by !== player && // nobody may touch the ball twice in a row
     ball.position.z * sideSign(player.half) > 0
@@ -160,8 +161,8 @@ function guideBall(
 
   position.set(release.x, release.y, release.z);
   launchBall(ball, wanted, { x: -sideSign(player.half) * SET.spin, y: 0, z: 0 });
-  ball.lastTouch = { kind: 'set', half: player.half, by: player };
-  player.lastSet = { touch: ball.lastTouch, choice };
+  const touch = recordTouch(ball, player, 'set');
+  player.lastSet = { touch, choice };
   player.setChoice = null;
   player.touchLockout = TOUCH_LOCKOUT_SECONDS;
   player.action = { kind: 'recover', remaining: SET.recoverySeconds };

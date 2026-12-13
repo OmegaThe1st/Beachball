@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ContactEvent, ContactVerdict } from '../gameplay/playerState';
+import { placeOnScreen } from './screenPlace';
 
 // A set happens while the player is already looking for the next ball, so its word is small and quick.
 const STYLE = {
@@ -18,6 +19,7 @@ const TEXT: Record<ContactVerdict, { label: string; color: string }> = {
   late: { label: 'LATE', color: '#ffb38a' },
   stretched: { label: 'STRETCHED', color: '#ffb38a' },
   low: { label: 'LOW', color: '#ffb38a' },
+  free: { label: 'FREE BALL', color: '#ffffff' },
   stuff: { label: 'BLOCKED!', color: '#ffe066' },
   soft: { label: 'SOFT BLOCK', color: '#ffffff' },
   wipe: { label: 'OFF THE HANDS', color: '#ffb38a' },
@@ -67,11 +69,8 @@ export class ContactPopup {
 
     this.point.copy(this.anchor);
     this.point.y += rise * progress;
-    this.point.project(camera);
-    const rect = this.container.getBoundingClientRect();
     const pop = 1 + punch * Math.max(1 - this.age / 0.12, 0); // lands with a small punch
-    this.element.style.left = `${rect.left + ((this.point.x + 1) / 2) * rect.width}px`;
-    this.element.style.top = `${rect.top + ((1 - this.point.y) / 2) * rect.height}px`;
+    placeOnScreen(this.element, this.point, camera, this.container);
     this.element.style.transform = `translate(-50%, -50%) scale(${pop})`;
     this.element.style.opacity = `${Math.min((1 - progress) * 3, 1)}`;
   }

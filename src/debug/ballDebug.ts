@@ -1,6 +1,6 @@
 // TEMPORARY debug controls for testing ball physics before players can hit the ball.
 // To remove them later: delete this file and the two lines in main.ts that mention ballDebug.
-// They use their own key listener, separate from the gameplay input (src/input/keyboard.ts).
+// Their keys go through debugMode.ts, separate from the gameplay input (src/input/keyboard.ts).
 
 import { GameClock } from '../core/gameClock';
 import { RECEIVE } from '../gameplay/actionConfig';
@@ -9,6 +9,7 @@ import { PlayerState } from '../gameplay/playerState';
 import { startServe } from '../gameplay/serve';
 import { CpuController } from '../input/cpuController';
 import { BallState, Point3, launchBall, resetBall } from '../physics/ballState';
+import { createDebugPanel, onDebugKey, onDebugOff } from './debugMode';
 
 // Preset speeds were tuned for GRAVITY = 14 and BALL_RADIUS = 0.15 (src/world/constants.ts). If you change either,
 // shots 2, 4 and 6 may need new numbers (4, the net graze, is the most sensitive).
@@ -67,7 +68,7 @@ export function installBallDebug(
 
   const passToSetter = (to: Point3, apex: number): void => {
     launchFrom(PASS_FROM, velocityToArrive(PASS_FROM, to, flightSeconds(PASS_FROM.y, apex, to.y)), PASS_SPIN);
-    state.lastTouch = { kind: 'receive', half: 'human', by: null };
+    state.lastTouch = { kind: 'receive', half: 'human', by: null, number: 1 };
   };
 
   // The same good pass on the other side of the net, so the red team attacks: for practising the block.
@@ -76,34 +77,37 @@ export function installBallDebug(
     const from = { x: -PASS_FROM.x, y: PASS_FROM.y, z: -PASS_FROM.z };
     const to = { x: -x, y: height, z: -netDistance };
     launchFrom(from, velocityToArrive(from, to, flightSeconds(from.y, RECEIVE.apexHeight.best, to.y)), PASS_SPIN);
-    state.lastTouch = { kind: 'receive', half: 'ai', by: null };
+    state.lastTouch = { kind: 'receive', half: 'ai', by: null, number: 1 };
   };
 
-  window.addEventListener('keydown', (event) => {
-    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return; // leave browser shortcuts alone
-
-    if (event.code === 'KeyR') {
+  onDebugKey((code) => {
+    if (code === 'KeyR') {
       resetBall(state, LAUNCH_POINT);
-    } else if (event.code === 'KeyV') {
+    } else if (code === 'KeyV') {
       const { x, height, netDistance } = RECEIVE.target;
       passToSetter({ x, y: height, z: netDistance }, RECEIVE.apexHeight.best);
-    } else if (event.code === 'KeyB') {
+    } else if (code === 'KeyB') {
       const to = { x: Math.random() * 4 - 2, y: RECEIVE.target.height, z: 1 + Math.random() * 3 };
       passToSetter(to, 3.2 + Math.random() * 1.2);
-    } else if (event.code === 'KeyG') {
+    } else if (code === 'KeyG') {
       passToRedSetter();
-    } else if (event.code === 'KeyT') {
+    } else if (code === 'KeyT') {
       clock.timeScale = clock.timeScale === 1 ? SLOW_MOTION_SCALE : 1;
     } else {
-      const preset = PRESETS.find((candidate) => candidate.key === event.code);
+      const preset = PRESETS.find((candidate) => candidate.key === code);
       if (preset) launchFrom(preset.from, preset.velocity, preset.spin);
 
-      const serve = RED_SERVES.find((candidate) => candidate.key === event.code);
+      const serve = RED_SERVES.find((candidate) => candidate.key === code);
       if (serve) {
         opponentController.serveX = serve.x;
         startServe(opponent, state);
       }
     }
+  });
+
+  onDebugOff(() => {
+    clock.timeScale = 1;
+    opponentController.serveX = null;
   });
 
   const consoleApi: ConsoleApi = {
@@ -114,12 +118,7 @@ export function installBallDebug(
   (window as unknown as { ballDebug: ConsoleApi }).ballDebug = consoleApi;
 
   // On-screen help and live readout.
-  const overlay = document.createElement('pre');
-  overlay.className = 'debug-panel';
-  overlay.style.cssText =
-    'position:fixed;top:8px;left:8px;margin:0;padding:8px 10px;background:rgba(0,0,0,0.6);color:#fff;' +
-    'font:12px/1.4 monospace;pointer-events:none;border-radius:4px;white-space:pre;';
-  document.body.appendChild(overlay);
+  const overlay = createDebugPanel('top:8px;left:8px;');
 
   const helpText = [
     'BALL DEBUG (temporary)',

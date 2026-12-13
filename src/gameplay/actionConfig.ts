@@ -4,6 +4,9 @@
 /** After touching the ball, the same player cannot touch it again for this long. */
 export const TOUCH_LOCKOUT_SECONDS = 0.3;
 
+/** A team has to send the ball over with its third touch. Serves and blocks do not count. */
+export const MAX_TOUCHES = 3;
+
 /**
  * Receive: a low forearm pass. Press Space as the ball arrives.
  *  - Positioning: how close the ball comes to the platform (the joined forearms).
@@ -36,16 +39,35 @@ export const RECEIVE = {
 } as const;
 
 /**
+ * Free ball: what a receive or a dive becomes when it is the team's third touch. A high, easy ball over the
+ * net that keeps the rally alive. It is forgiving: a poor one is shorter and easier to attack, but still goes over
+ * unless it glances off far to the side.
+ */
+export const FREE_BALL = {
+  depth: { best: 6.2, worst: 3.2 },
+  apexHeight: 4.6,
+  netClearance: 0.25,
+  // From close to the net it has to go up steeply, so it lands no deeper than this many times the distance to it.
+  depthPerNetDistance: 5,
+  minDepth: 1.2,
+  towardMiddle: 0.5, // it lands this share of the way from where it was hit toward the middle of the court
+  deflection: 1.8,   // how strongly an off-center ball glances off sideways
+} as const;
+
+/**
  * Dive: a receive at full stretch, for a ball that is too far away. Press L.
  * The run carries into it, so a sprint goes far and a dive from standing only falls forward.
  * Rated like a receive. Lead counts from the start of the dive: early = the body is already coming down.
  * If `flightSeconds` or `seconds` change, the keyframes in playerAnimator.ts have to move with them.
  */
 export const DIVE = {
-  push: 1.4,            // m/s the legs add, toward the held direction
+  push: 2.2,            // m/s the legs add, toward the held direction
+  // A dive toward the ball turns to it by up to this angle (radians), because the keys only give eight directions,
+  // and slows down to this speed at the least, so that it does not fly past a ball that is close.
+  aim: { maxTurn: 0.6, minSpeed: 0.8 },
   flightSeconds: 0.36,  // until the chest is on the sand
   landingSpeed: 0.55,   // share of the speed left after landing...
-  slideDeceleration: 20, // ...which the sand stops quickly (m/s^2)
+  slideDeceleration: 14, // ...which the sand stops quickly (m/s^2)
   seconds: 0.82,        // the whole dive, until the player is up and can move again
   turnRate: 24,         // per second: how fast the body turns into the dive
 
@@ -128,6 +150,8 @@ export const SPIKE = {
   contact: { side: 0.2, forward: 0.35, height: 2 },
   landingSpeedKept: 0.3,
   recoverySeconds: 0.28,
+
+  missedApproachSeconds: 0.25, // this long after the best moment to start, it is better to play a free ball
 
   // The hit: a second press in the air. Two separate things decide how good it is.
   // 1. Synchronization: did the approach bring the body to the ball?
@@ -232,6 +256,13 @@ export const BLOCK = {
   // Edge of the hands: glances off sideways, often out.
   wipe: { belowCentering: 0.45, sideways: { best: 1.8, worst: 3.6 }, depth: 3, apexRise: 0.5 },
   spin: 6, // radians per second, visual only
+} as const;
+
+/** One set. Every rally is a point. */
+export const MATCH = {
+  pointsToWin: 11,
+  winBy: 2,
+  pauseSeconds: 2, // from the point until everyone is placed for the next serve
 } as const;
 
 /** CPU players of either team. They press the same commands as a person, so these only decide when and where. */
