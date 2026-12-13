@@ -8,6 +8,7 @@ import { KeyboardInput } from './input/keyboard';
 import { HumanController } from './input/humanController';
 import { CpuController } from './input/cpuController';
 import { CPU } from './gameplay/actionConfig';
+import { isLandingDive } from './gameplay/dive';
 import { startServe } from './gameplay/serve';
 import { updatePlayerActions } from './gameplay/playerActions';
 import { ContactEvent, PlayerState, createPlayerState } from './gameplay/playerState';
@@ -126,6 +127,7 @@ startGameLoop(
       if (contact) showContact(state, contact);
       if (contact && ['spike', 'serve', 'block'].includes(contact.kind)) isHit = true;
       updatePlayerMovement(state, deltaSeconds);
+      if (isLandingDive(state, deltaSeconds)) contactEffects.kickSand(state.position, 1);
       updatePlayerFacing(state, ballState, deltaSeconds);
     }
     // A spiked, blocked or served ball leaves on the next frame, so the hit pause shows it on the hand and not already far away.

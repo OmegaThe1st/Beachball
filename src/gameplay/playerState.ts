@@ -93,11 +93,23 @@ export interface BlockAction {
   passed: { cover: number; offset: number } | null;
 }
 
+/**
+ * Flying, sliding and getting up again, on one clock. `reach` is where the ball will meet the platform,
+ * measured from the platform's usual place.
+ */
+export interface DiveAction {
+  kind: 'dive';
+  elapsed: number;
+  direction: { x: number; z: number }; // unit vector over the sand
+  reach: THREE.Vector3;
+}
+
 /** What a player is doing. One thing at a time. */
 export type PlayerAction =
   | { kind: 'free' }
   /** Platform out. `reach` is where the ball will meet it, measured from the platform's usual place. */
   | { kind: 'receive'; elapsed: number; reach: THREE.Vector3 }
+  | DiveAction
   | SetAction
   | SpikeAction
   | ServeAction

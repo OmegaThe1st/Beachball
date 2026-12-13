@@ -1,6 +1,7 @@
 import { BallState } from '../physics/ballState';
 import { tryStartBlock, updateBlock } from './block';
 import { BLOCK, RECEIVE, SERVE, SET } from './actionConfig';
+import { tryStartDive, updateDive } from './dive';
 import { ContactEvent, PlayerState } from './playerState';
 import { tryStartReceive, updateReceive } from './receive';
 import { updateServe } from './serve';
@@ -20,7 +21,8 @@ export function updatePlayerActions(player: PlayerState, ball: BallState, deltaS
   }
   updateSetChoice(player, ball);
   if (player.action.kind === 'free') {
-    const hasStarted = tryStartBlock(player, ball) || tryStartSpike(player, ball) || tryStartReceive(player);
+    const hasStarted =
+      tryStartBlock(player, ball) || tryStartSpike(player, ball) || tryStartDive(player) || tryStartReceive(player);
     if (!hasStarted) tryStartSet(player, ball);
   }
 
@@ -28,6 +30,7 @@ export function updatePlayerActions(player: PlayerState, ball: BallState, deltaS
     updateServe(player, ball, deltaSeconds) ??
     updateBlock(player, ball, deltaSeconds) ??
     updateSpike(player, ball, deltaSeconds) ??
+    updateDive(player, ball, deltaSeconds) ??
     updateReceive(player, ball, deltaSeconds) ??
     updateSet(player, ball, deltaSeconds);
 
@@ -38,7 +41,7 @@ export function updatePlayerActions(player: PlayerState, ball: BallState, deltaS
 function movementScaleOf({ action }: PlayerState): number {
   if (action.kind === 'free') return 1;
   if (action.kind === 'set') return SET.movementScale[action.phase];
-  if (action.kind === 'spike') return 0; // it moves the player itself
+  if (action.kind === 'spike' || action.kind === 'dive') return 0; // it moves the player itself
   if (action.kind === 'serve') return action.phase === 'hold' ? SERVE.movementScale : 0;
   if (action.kind === 'block') return action.phase === 'load' ? BLOCK.movementScale : 0;
   return RECEIVE.movementScale;

@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 import { stepBall } from '../physics/ballPhysics';
 import { BallState, Point3, launchBall } from '../physics/ballState';
-import { RECEIVE, TOUCH_LOCKOUT_SECONDS } from './actionConfig';
+import { DIVE, RECEIVE, TOUCH_LOCKOUT_SECONDS } from './actionConfig';
 import { findClosestApproach } from './ballPrediction';
 import { flightSeconds, velocityToArrive } from './launchSolver';
 import { ContactEvent, ContactVerdict, PlayerState, canTouch, forwardOf, sideSign } from './playerState';
 
 const { lerp, clamp } = THREE.MathUtils;
+
+/** How a first touch is rated: standing or diving. */
+type PassRating = typeof RECEIVE | typeof DIVE;
 
 /** Starts a receive if one was pressed. The press may have waited in the queue, which counts as time gone by. */
 export function tryStartReceive(player: PlayerState): boolean {
@@ -39,7 +42,8 @@ export function updateReceive(player: PlayerState, ball: BallState, deltaSeconds
     const arrivesThisFrame = approach.time <= deltaSeconds;
     if (canReach && arrivesThisFrame && lead >= RECEIVE.timing.tooLate && lead <= RECEIVE.timing.tooEarly) {
       stepBall(ball, Math.max(approach.time, 0)); // bring the ball to the exact moment of contact
-      return pass(player, ball, approach.offset, lead);
+      player.action = { kind: 'recover', remaining: RECEIVE.recoverySeconds.contact };
+      return passToSetter(player, ball, approach.offset, lead, RECEIVE);
     }
   }
 
@@ -60,10 +64,17 @@ function platformPoint(player: PlayerState): THREE.Vector3 {
   );
 }
 
-function pass(player: PlayerState, ball: BallState, offset: THREE.Vector3, lead: number): ContactEvent {
-  const positioning = ratePositioning(offset.length());
-  const timing = rateTiming(lead);
-  const quality = positioning * timing;
+/** Sends the ball from the platform toward the setter, as well as `offset` and `lead` deserve. Also used by the dive. */
+export function passToSetter(
+  player: PlayerState,
+  ball: BallState,
+  offset: THREE.Vector3,
+  lead: number,
+  rating: PassRating,
+): ContactEvent {
+  const positioning = ratePositioning(offset.length(), rating);
+  const timing = rateTiming(lead, rating);
+  const quality = positioning * timing * rating.bestQuality;
 
   const sign = sideSign(player.half);
   const from = ball.position;
@@ -72,7 +83,7 @@ function pass(player: PlayerState, ball: BallState, offset: THREE.Vector3, lead:
 
   // Each mistake has its own look, so a bad pass tells the player what went wrong:
   // early drops short, late comes off flat, and a poorly positioned ball glances off to the side it was on.
-  if (isEarly(lead)) {
+  if (isEarly(lead, rating)) {
     const covered = 1 - RECEIVE.earlyShortfall * (1 - timing);
     to.x = lerp(from.x, to.x, covered);
     to.z = lerp(from.z, to.z, covered);
@@ -94,7 +105,6 @@ function pass(player: PlayerState, ball: BallState, offset: THREE.Vector3, lead:
 
   ball.lastTouch = { kind: 'receive', half: player.half, by: player };
   player.touchLockout = TOUCH_LOCKOUT_SECONDS;
-  player.action = { kind: 'recover', remaining: RECEIVE.recoverySeconds.contact };
   const event: ContactEvent = {
     kind: 'receive',
     position: from.clone(),
@@ -102,32 +112,34 @@ function pass(player: PlayerState, ball: BallState, offset: THREE.Vector3, lead:
     positioning,
     timing,
     lead,
-    verdict: judge(positioning, timing, quality, lead),
+    verdict: judge(positioning, timing, isEarly(lead, rating)),
   };
   player.lastContact = event;
   return event;
 }
 
-function ratePositioning(distance: number): number {
-  const missed = clamp((distance - RECEIVE.perfectRadius) / (RECEIVE.maxReach - RECEIVE.perfectRadius), 0, 1);
-  return lerp(1, RECEIVE.qualityAtMaxReach, missed);
+function ratePositioning(distance: number, { perfectRadius, maxReach, qualityAtMaxReach }: PassRating): number {
+  const missed = clamp((distance - perfectRadius) / (maxReach - perfectRadius), 0, 1);
+  return lerp(1, qualityAtMaxReach, missed);
 }
 
-function rateTiming(lead: number): number {
-  const { tooLate, perfectFrom, perfectTo, tooEarly } = RECEIVE.timing;
-  const off = isEarly(lead)
+function rateTiming(lead: number, rating: PassRating): number {
+  const { tooLate, perfectFrom, perfectTo, tooEarly } = rating.timing;
+  const off = isEarly(lead, rating)
     ? (lead - perfectTo) / (tooEarly - perfectTo)
     : Math.max((perfectFrom - lead) / (perfectFrom - tooLate), 0);
-  return lerp(1, RECEIVE.qualityAtTimingEdge, clamp(off, 0, 1));
+  return lerp(1, rating.qualityAtTimingEdge, clamp(off, 0, 1));
 }
 
-function isEarly(lead: number): boolean {
-  return lead > RECEIVE.timing.perfectTo;
+function isEarly(lead: number, rating: PassRating): boolean {
+  return lead > rating.timing.perfectTo;
 }
 
-function judge(positioning: number, timing: number, quality: number, lead: number): ContactVerdict {
+/** Judged by how well it was done, so a dive can be perfect even though its pass never quite is. */
+function judge(positioning: number, timing: number, isEarlyPress: boolean): ContactVerdict {
+  const quality = positioning * timing;
   if (quality >= 0.85) return 'perfect';
   if (quality >= 0.6) return 'good';
   if (positioning < timing) return 'stretched';
-  return isEarly(lead) ? 'early' : 'late';
+  return isEarlyPress ? 'early' : 'late';
 }

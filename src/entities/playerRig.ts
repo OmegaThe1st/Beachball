@@ -42,6 +42,7 @@ export interface RigPose {
   feet: [FootPose, FootPose];
   hands: [THREE.Vector3, THREE.Vector3];
   elbowsForward: number; // 0 = elbows go out, down and back. 1 = out and forward, for hands overhead
+  kneesDown: number; // 0 = knees bend the way the toes point. 1 = toward the sand, for a body lying flat
   elbowsUp: [number, number]; // 1 = elbow out to the side at shoulder height, for a cocked hitting arm
 }
 
@@ -55,6 +56,7 @@ export function createRigPose(): RigPose {
     feet: [foot(), foot()],
     hands: [new THREE.Vector3(), new THREE.Vector3()],
     elbowsForward: 0,
+    kneesDown: 0,
     elbowsUp: [0, 0],
   };
 }
@@ -147,7 +149,7 @@ export class PlayerRig {
     const foot = pose.feet[index];
     start.set(SIDES[index] * HIP.x, HIP.y, 0).applyQuaternion(pose.pelvisRotation).add(pose.pelvis);
     const toes = forwardOf(foot.yaw);
-    bendToward.set(toes.x, 0.1, toes.z); // knees bend the way the toes point
+    bendToward.set(toes.x, 0.1 - 2 * pose.kneesDown, toes.z);
     solveLimb(start, foot.ankle, THIGH, SHIN, bendToward, joint, end);
 
     placeBone(this.legs[index].upper, start, joint);

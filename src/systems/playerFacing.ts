@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DIVE } from '../gameplay/actionConfig';
 import { PlayerState, forwardOf, wrapAngle, yawToNet, yawToward } from '../gameplay/playerState';
 import { BallState } from '../physics/ballState';
 import {
@@ -10,7 +11,7 @@ import {
 
 /**
  * Turns a player smoothly toward a live ball, or toward the net once the ball is dead
- * or while spiking, blocking or serving.
+ * or while spiking, blocking or serving. A dive turns the body into its own direction.
  * Running sideways also opens the body part of the way into the run. Running straight at or away
  * from the ball does not, so players backpedal with their eyes on the ball.
  */
@@ -23,12 +24,15 @@ export function updatePlayerFacing(player: PlayerState, ball: BallState, deltaSe
   const wantedYaw = lookYaw + (leftwardSpeed / PLAYER_MAX_SPEED) * THREE.MathUtils.degToRad(PLAYER_RUN_TURN_DEG);
 
   // Close a fixed share of the remaining angle per second: quick at first, then easing in.
-  const share = 1 - Math.exp(-PLAYER_FACING_RESPONSE * deltaSeconds);
+  const rate = player.action.kind === 'dive' ? DIVE.turnRate : PLAYER_FACING_RESPONSE;
+  const share = 1 - Math.exp(-rate * deltaSeconds);
   player.yaw = wrapAngle(player.yaw + wrapAngle(wantedYaw - player.yaw) * share);
 }
 
 function yawToLookAt(player: PlayerState, ball: BallState): number {
-  const { kind } = player.action;
+  const { action } = player;
+  const { kind } = action;
+  if (action.kind === 'dive') return yawToward(action.direction.x, action.direction.z);
   if (kind === 'spike' || kind === 'block' || kind === 'serve' || ball.landing !== null) return yawToNet(player.half);
   const dx = ball.position.x - player.position.x;
   const dz = ball.position.z - player.position.z;

@@ -9,8 +9,8 @@ import { KeyboardInput } from './keyboard';
  * follows the player's duty: a setter who took the first ball attacks with the spiker's keys.
  */
 const KEY_BINDINGS: Record<PlayerRole, Record<string, ActionCommand>> = {
-  setter: { Space: 'receive', KeyJ: 'cyclePosition', KeyK: 'cycleTempo' },
-  spiker: { Space: 'receive', KeyJ: 'spike' },
+  setter: { Space: 'receive', KeyL: 'dive', KeyJ: 'cyclePosition', KeyK: 'cycleTempo' },
+  spiker: { Space: 'receive', KeyL: 'dive', KeyJ: 'spike' },
 };
 
 /** With the ball in hand, the role does not matter. */
@@ -18,7 +18,7 @@ const SERVE_BINDINGS: Record<string, ActionCommand> = { KeyJ: 'serve' };
 
 /** While the other team has the ball, for either role. Held to load the jump, let go to take off. */
 const BLOCK_KEY = 'KeyJ';
-const DEFENSE_BINDINGS: Record<string, ActionCommand> = { Space: 'receive', [BLOCK_KEY]: 'block' };
+const DEFENSE_BINDINGS: Record<string, ActionCommand> = { Space: 'receive', KeyL: 'dive', [BLOCK_KEY]: 'block' };
 
 /** Turns the keyboard into commands for one player. A CPU controller would write to the same commands. */
 export class HumanController {

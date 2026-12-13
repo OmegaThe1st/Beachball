@@ -11,6 +11,7 @@ import {
   PLAYER_MAX_SPEED,
 } from '../world/constants';
 import { SERVE as SERVE_ACTION } from '../gameplay/actionConfig';
+import { divePlatformAt } from '../gameplay/dive';
 import { AIR_SECONDS, secondsSinceTakeoff } from '../gameplay/spike';
 import { airSeconds, loadPower } from '../gameplay/block';
 import { Footwork, Stance, USUAL_STANCE, groundShare } from './footwork';
@@ -144,6 +145,32 @@ const BLOCK = {
   shiftWithin: { from: 4, to: 1 }, // ...once it is this close to the net
 };
 
+// Diving, in seconds from the press (see DIVE: the chest lands at 0.36 and the player can move at 0.82). A low
+// lunge, the push off one leg into full stretch, the hands catching the sand, the chest sliding through with
+// the feet up, then a quick push back to a crouch. Places are measured from the point on the sand under the
+// hips: ahead, sideways and height. Until `plant` the hands are the platform and go to the ball.
+// `push` is the leg that pushes off, `trail` the one that swings up behind.
+type DiveName =
+  | 'hips' | 'hipTilt' | 'chestTilt' | 'kneesDown'
+  | 'plant' | 'handAhead' | 'handSide' | 'handHeight'
+  | 'pushAhead' | 'pushHeight' | 'pushToe' | 'trailAhead' | 'trailHeight' | 'trailToe';
+const DIVE_KEYS: readonly Keyframe<DiveName>[] = [
+  { at: 0, hips: 0.66, hipTilt: 0.5, chestTilt: 0.95, kneesDown: 0, plant: 0, handAhead: 0.62, handSide: 0.2, handHeight: 0.2, pushAhead: 0.2, pushHeight: 0.07, pushToe: 0, trailAhead: -0.5, trailHeight: 0.2, trailToe: 0.9 },
+  { at: 0.07, hips: 0.62, hipTilt: 0.95, chestTilt: 1.15, kneesDown: 0.2, plant: 0, handAhead: 0.62, handSide: 0.2, handHeight: 0.2, pushAhead: -0.3, pushHeight: 0.1, pushToe: 0.7, trailAhead: -0.72, trailHeight: 0.55, trailToe: 1.6 },
+  { at: 0.16, hips: 0.56, hipTilt: 1.4, chestTilt: 1.35, kneesDown: 1, plant: 0, handAhead: 0.62, handSide: 0.2, handHeight: 0.15, pushAhead: -0.66, pushHeight: 0.34, pushToe: 1.7, trailAhead: -0.74, trailHeight: 0.92, trailToe: 2.3 },
+  { at: 0.27, hips: 0.45, hipTilt: 1.55, chestTilt: 1.48, kneesDown: 1, plant: 0, handAhead: 0.66, handSide: 0.26, handHeight: 0.08, pushAhead: -0.62, pushHeight: 0.6, pushToe: 2.3, trailAhead: -0.66, trailHeight: 0.93, trailToe: 2.5 },
+  { at: 0.36, hips: 0.31, hipTilt: 1.62, chestTilt: 1.56, kneesDown: 1, plant: 1, handAhead: 0.62, handSide: 0.34, handHeight: 0.06, pushAhead: -0.56, pushHeight: 0.62, pushToe: 2.5, trailAhead: -0.62, trailHeight: 0.86, trailToe: 2.5 },
+  { at: 0.46, hips: 0.19, hipTilt: 1.58, chestTilt: 1.44, kneesDown: 1, plant: 1, handAhead: 0.36, handSide: 0.42, handHeight: 0.06, pushAhead: -0.6, pushHeight: 0.52, pushToe: 2.4, trailAhead: -0.66, trailHeight: 0.62, trailToe: 2.4 },
+  { at: 0.6, hips: 0.42, hipTilt: 1.05, chestTilt: 1.15, kneesDown: 0.3, plant: 1, handAhead: 0.52, handSide: 0.32, handHeight: 0.06, pushAhead: -0.12, pushHeight: 0.12, pushToe: 0.5, trailAhead: -0.62, trailHeight: 0.12, trailToe: 1.1 },
+  { at: 0.74, hips: 0.64, hipTilt: 0.4, chestTilt: 0.65, kneesDown: 0, plant: 1, handAhead: 0.48, handSide: 0.26, handHeight: 0.62, pushAhead: 0.14, pushHeight: 0.07, pushToe: 0, trailAhead: -0.36, trailHeight: 0.09, trailToe: 0.5 },
+];
+const DIVE_FADE_IN_SECONDS = 0.09;
+const DIVE_FADE_OUT = { from: 0.62, to: 0.94 };
+const DIVE_FOOT_SIDE = 0.14;      // meters each foot is off to its own side
+const DIVE_HAND_SIDE = 0.04;      // half the gap between the hands in the platform...
+const DIVE_HAND_UNDER_BALL = 0.1; // ...which meets the ball from below
+const DIVE_REACH_RATE = 26;       // per second
+
 const BRAKE_DROP = 0.09;      // the hips sink this much at the hardest stop
 const BLEND_RATE = 13;        // per second: how fast the body moves between standing, running and braking
 const SWING_RATE = 32;        // per second: arms and hips follow the legs this closely, without snapping when a stride restarts
@@ -166,6 +193,8 @@ const setReach = new THREE.Vector3();
 const ballInHands = new THREE.Vector3();
 const ballAtHit = new THREE.Vector3();
 const turn = new THREE.Quaternion();
+const diveRotation = new THREE.Quaternion();
+const divePlace = new THREE.Vector3();
 
 /**
  * Turns what a player is doing into a body pose. It works in layers that all fade smoothly, so there
@@ -204,6 +233,9 @@ export class PlayerAnimator {
   private blockArms = 0;     // 0 = hands at the shoulders, 1 = over the net
   private blockDrop = 0;
   private blockShift = 0;    // meters the hands are off to the player's right
+  private diveAmount = 0;    // 0 = not diving, 1 = the poses in DIVE_KEYS
+  private diveTime = 0;      // seconds since it began; keeps running while the player stands up
+  private readonly diveReach = new THREE.Vector3(); // where the platform goes to meet the ball, from its usual place
   private seenContact: ContactEvent | null = null;
   private breathTime = 0;
   private headYaw = 0;     // relative to the body's facing
@@ -228,6 +260,7 @@ export class PlayerAnimator {
     this.updateSet(state, newContact, lookAt, deltaSeconds);
     this.updateSpike(state, lookAt, deltaSeconds);
     this.updateBlock(state, lookAt, deltaSeconds);
+    this.updateDive(state, deltaSeconds);
     const block = this.blockAmount;
     const receive = this.receiveAmount;
     const set = this.setAmount;
@@ -334,6 +367,8 @@ export class PlayerAnimator {
     tilt.addScaledVector(setReach, SET.leanPerReach * set);
     setTiltedYaw(pose.chestRotation, tilt, yaw + RUN.chestTwist * runTwist + spikeTwist);
 
+    this.layDown(yaw, leadFoot);
+
     // Hands: each swings against the foot on its own side. When receiving, both go to the platform;
     // when setting, both go around the ball; when spiking, each has its own job.
     unturn.copy(pose.chestRotation).invert();
@@ -375,6 +410,7 @@ export class PlayerAnimator {
         }
       }
       pose.hands[index].lerp(platform, spike);
+      if (this.diveAmount > 0) pose.hands[index].lerp(this.diveHand(side, yaw), this.diveAmount);
       pose.elbowsUp[index] = isHitting ? spikePose('elbowUp') * spike : 0;
     }
 
@@ -395,7 +431,7 @@ export class PlayerAnimator {
       this.reach.lerp(targetLean, share);
     }
 
-    if (newContact?.kind === 'receive') {
+    if (newContact?.kind === 'receive' && action.kind !== 'dive') {
       this.receiveAmount = Math.max(this.receiveAmount, 0.75); // a last-instant press still shows a platform
       this.liftPush = 1;
     }
@@ -497,6 +533,56 @@ export class PlayerAnimator {
     this.blockShift += ((isUp ? toBall * nearness : 0) - this.blockShift) * share(BLOCK.shiftRate);
   }
 
+  /** Follows the clock of the dive, and fades out while the player gets up. */
+  private updateDive({ action }: PlayerState, deltaSeconds: number): void {
+    const { smoothstep } = THREE.MathUtils;
+    if (action.kind === 'dive') {
+      if (action.elapsed < this.diveTime || this.diveAmount === 0) this.diveReach.copy(action.reach);
+      this.diveTime = action.elapsed;
+      this.diveReach.lerp(action.reach, 1 - Math.exp(-DIVE_REACH_RATE * deltaSeconds));
+      this.diveAmount = Math.max(this.diveAmount, smoothstep(this.diveTime, 0, DIVE_FADE_IN_SECONDS));
+    } else {
+      this.diveTime += deltaSeconds;
+    }
+    const left = 1 - smoothstep(this.diveTime, DIVE_FADE_OUT.from, DIVE_FADE_OUT.to);
+    this.diveAmount = Math.min(this.diveAmount, left);
+  }
+
+  /** Tips the whole body into the dive: hips, chest and feet. The hands follow in `diveHand`. */
+  private layDown(yaw: number, leadFoot: number): void {
+    const { pose, diveAmount } = this;
+    pose.kneesDown = 0;
+    if (diveAmount === 0) return;
+    const at = (name: DiveName): number => sampleKeyframes(DIVE_KEYS, name, this.diveTime);
+    const forward = forwardOf(yaw);
+
+    pose.pelvis.lerp(divePlace.set(0, at('hips'), 0), diveAmount);
+    setTiltedYaw(diveRotation, tilt.set(forward.x, 0, forward.z).multiplyScalar(at('hipTilt')), yaw);
+    pose.pelvisRotation.slerp(diveRotation, diveAmount);
+    setTiltedYaw(diveRotation, tilt.set(forward.x, 0, forward.z).multiplyScalar(at('chestTilt')), yaw);
+    pose.chestRotation.slerp(diveRotation, diveAmount);
+
+    pose.kneesDown = at('kneesDown') * diveAmount;
+    for (const index of [LEFT, RIGHT]) {
+      const leg = index === leadFoot ? 'push' : 'trail';
+      const foot = pose.feet[index];
+      fromHips(yaw, at(`${leg}Ahead`), SIDES[index] * DIVE_FOOT_SIDE, at(`${leg}Height`), divePlace);
+      foot.ankle.lerp(divePlace, diveAmount);
+      foot.yaw += wrapAngle(yaw - foot.yaw) * diveAmount;
+      foot.toeDown = THREE.MathUtils.lerp(foot.toeDown, at(`${leg}Toe`), diveAmount);
+    }
+  }
+
+  /** On the ball as a platform, then flat on the sand to catch the body and push it up again. */
+  private diveHand(side: number, yaw: number): THREE.Vector3 {
+    const at = (name: DiveName): number => sampleKeyframes(DIVE_KEYS, name, this.diveTime);
+    const { forward, height } = divePlatformAt(this.diveTime);
+    fromHips(yaw, forward, side * DIVE_HAND_SIDE, height - DIVE_HAND_UNDER_BALL, platform).add(this.diveReach);
+    fromHips(yaw, at('handAhead'), side * at('handSide'), at('handHeight'), divePlace);
+    platform.lerp(divePlace, at('plant'));
+    return toHandSpace(this.pose, platform, divePlace);
+  }
+
   /** Sends the swinging hand to the ball itself. Keeps the last aim after contact, for the follow-through to start from. */
   private aimSwing(side: number): void {
     const hasLeftBall = this.swingSince > SWING_HAND_SETTLE_SECONDS / 3;
@@ -560,6 +646,12 @@ export class PlayerAnimator {
       .setFromAxisAngle(UP, state.yaw + this.headYaw)
       .multiply(turn.setFromAxisAngle(axis.set(1, 0, 0), this.headPitch));
   }
+}
+
+/** A place given from the point on the sand under the hips, for a body facing `yaw`. `right` is the player's right. */
+function fromHips(yaw: number, ahead: number, right: number, height: number, out: THREE.Vector3): THREE.Vector3 {
+  const forward = forwardOf(yaw);
+  return out.set(forward.x * ahead - forward.z * right, height, forward.z * ahead + forward.x * right);
 }
 
 /** The server has begun the step into the court, or stands there after it. */

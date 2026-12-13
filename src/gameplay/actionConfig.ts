@@ -20,6 +20,7 @@ export const RECEIVE = {
   // Lead = seconds between the press and the ball's arrival. Negative = pressed after it arrived.
   timing: { tooLate: -0.1, perfectFrom: -0.02, perfectTo: 0.14, tooEarly: 0.32 },
   qualityAtTimingEdge: 0.25,
+  bestQuality: 1,
 
   movementScale: 0.35, // speed while the platform is out
   recoverySeconds: { contact: 0.16, whiff: 0.32 },
@@ -32,6 +33,37 @@ export const RECEIVE = {
   deflection: 2.2,        // how strongly an off-center ball glances off sideways
   minNetDistance: 0.6,    // even a bad pass stays on the player's own side
   backspin: 4,            // radians per second, visual only
+} as const;
+
+/**
+ * Dive: a receive at full stretch, for a ball that is too far away. Press L.
+ * The run carries into it, so a sprint goes far and a dive from standing only falls forward.
+ * Rated like a receive. Lead counts from the start of the dive: early = the body is already coming down.
+ * If `flightSeconds` or `seconds` change, the keyframes in playerAnimator.ts have to move with them.
+ */
+export const DIVE = {
+  push: 1.4,            // m/s the legs add, toward the held direction
+  flightSeconds: 0.36,  // until the chest is on the sand
+  landingSpeed: 0.55,   // share of the speed left after landing...
+  slideDeceleration: 20, // ...which the sand stops quickly (m/s^2)
+  seconds: 0.82,        // the whole dive, until the player is up and can move again
+  turnRate: 24,         // per second: how fast the body turns into the dive
+
+  // The platform goes from a low receive to full stretch. Ball center, from the point under the hips.
+  platform: {
+    start: { forward: 0.45, height: 0.66 },
+    full: { forward: 0.85, height: 0.42 },
+    stretchSeconds: 0.14,
+  },
+  perfectRadius: 0.3,
+  maxReach: 0.75,
+  qualityAtMaxReach: 0.2,
+  timing: { tooLate: 0, perfectFrom: 0.08, perfectTo: 0.28, tooEarly: 0.36 },
+  qualityAtTimingEdge: 0.35,
+  bestQuality: 0.8,     // even a perfect dive passes a little worse than a good standing receive
+
+  outsideCourt: 1.2,    // meters past the lines a dive may carry the player
+  netDistance: 0.95,    // the stretched body stays clear of the net
 } as const;
 
 /** In the order J goes through them. Left and right are as the setter sees them, facing the net. */
