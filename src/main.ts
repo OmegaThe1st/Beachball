@@ -102,9 +102,9 @@ function showContact(player: PlayerState, contact: ContactEvent): void {
 
 const input = new KeyboardInput();
 const humanController = new HumanController(human, input, ballState);
-const cpuController = new CpuController(teammate, ballState);
-const opponentController = new CpuController(opponent, ballState);
-const opponentSetterController = new CpuController(opponentSetter, ballState);
+const cpuController = new CpuController(teammate, ballState, [opponent, opponentSetter]);
+const opponentController = new CpuController(opponent, ballState, [human, teammate]);
+const opponentSetterController = new CpuController(opponentSetter, ballState, [human, teammate]);
 
 installBallDebug(ballState, clock, opponent, opponentController); // temporary test controls
 installPlayerDebug(human, clock, ballState); // temporary readout

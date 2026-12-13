@@ -280,7 +280,32 @@ export const CPU = {
   // out when the spiker cannot make it any more.
   claimRadius: 0.6,
   lungeReach: 0.6,      // counts as being there from this far away
-  blockReactionSeconds: 0.28, // a blocked ball changes direction too suddenly to read at once
+  // A hard hit changes the ball's direction too suddenly to read at once.
+  reactionSeconds: { spike: 0.25, block: 0.28 },
+
+  // Defense: while the other team's set is in the air, each defender moves to where a spike may land.
+  defense: {
+    readError: 2.4, // meters: how far off that spot it may stand, either way. The main dial for how many spikes it digs
+    commit: 0.5,    // with several shots to cover alone: how far it leans from their middle toward a guess
+  },
+  // The block: the setter's job, unless the teammate is at the net already. It picks one shot to take away and
+  // lines up with it as soon as the set leaves the hands, so a fast set to the side can outrun it.
+  block: {
+    chance: 0.85,       // otherwise it stays back and defends
+    netDistance: 0.9,   // where it waits
+    lineUpError: 0.45,  // meters, either way
+    lineUpRange: 0.8,   // does not jump when still this far from the spot
+    hold: { aim: 0.38, error: 0.3 }, // how long it loads the legs. See BLOCK.hold
+    spikeSeconds: 0.06, // from the hit until the ball passes the hands
+    jumpError: 0.26,    // around jumping so that the top meets the spike
+  },
+  // The dive, for a ball it cannot reach on its feet.
+  dive: {
+    standingReach: 0.75, // a ball this far off at its arrival is still received standing
+    lead: 0.22,          // seconds before the ball is low that it aims to start...
+    error: 0.09,         // ...and how far off it can be either way
+    hope: 0.3,           // meters: still tries for a ball this far out of reach
+  },
 
   // Seconds before the ball's arrival it aims to press, and how far off it can be either way.
   receiveLead: { aim: 0.09, error: 0.1 }, // a late press would let the ball drop

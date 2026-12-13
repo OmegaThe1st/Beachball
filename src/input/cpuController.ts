@@ -1,6 +1,8 @@
 import * as THREE from 'three';
-import { CPU, RECEIVE, SERVE, SET, SET_POSITIONS, SET_TEMPOS, SPIKE, SetPosition, SetTempo } from '../gameplay/actionConfig';
+import { BLOCK, CPU, DIVE, RECEIVE, SERVE, SET, SET_POSITIONS, SET_TEMPOS, SPIKE, SetPosition, SetTempo } from '../gameplay/actionConfig';
 import { predictLanding, secondsToFallTo } from '../gameplay/ballPrediction';
+import { isBlockTime } from '../gameplay/block';
+import { divePlatformAt } from '../gameplay/dive';
 import { homeOf } from '../gameplay/match';
 import { PlayerState, ServeAction, SetChoice, SpikeAction, canTouch, isThirdTouchNext, sideSign } from '../gameplay/playerState';
 import { perfectSetSpot } from '../gameplay/set';
@@ -12,15 +14,18 @@ import {
   predictBallPassing,
   secondsSinceTakeoff,
   secondsUntilHit,
+  setArrivalX,
+  shotTarget,
   usefulAims,
 } from '../gameplay/spike';
 import { BallState, BallTouch, isFootprintOverCourt } from '../physics/ballState';
-import { PLAYER_MAX_SPEED } from '../world/constants';
+import { GRAVITY, HALF_LENGTH, HALF_WIDTH, PLAYER_ACCELERATION, PLAYER_MAX_SPEED, PLAYER_RADIUS } from '../world/constants';
 
 /**
  * A simple CPU player, for either team. Like the keyboard, it only writes commands: where to go and what to press.
  * It decides anew every frame from what is happening on the court, so there is no plan to go stale.
- * The only things it remembers are its random picks: the set for this pass, the spot for this serve and the aim of this spike.
+ * The only things it remembers are its random picks: the set for this pass, the spot for this serve, the aim of this spike
+ * and how it reads the other team's set.
  */
 export class CpuController {
   /** What to set, or null to pick something new for every pass. */
@@ -32,24 +37,29 @@ export class CpuController {
   private planned: { pass: BallTouch; position: SetPosition; tempo: SetTempo } | null = null;
   private serving: { action: ServeAction; x: number; wait: number } | null = null;
   private aim = 0; // of the swing under way: -1, 0 or 1 in world x
-  private lastBlock: BallTouch | null = null; // the block being reacted to...
-  private sinceBlock = 0;                     // ...and for how long
+  private lastTouch: BallTouch | null = null; // the touch being reacted to...
+  private sinceTouch = 0;                     // ...and for how long
+  /** How it reads the set it defends against. `guess` goes from the leftmost shot (0) to the rightmost (1). */
+  private defense: { set: BallTouch; guess: number; errorX: number; errorZ: number; spot: THREE.Vector3 } | null = null;
+  /** What it makes of the attack that began with this pass. `guess` picks the shot to block. */
+  private blocking: { pass: BallTouch; isOn: boolean; guess: number; errorX: number; hold: number; jumpError: number } | null =
+    null;
   // How far off the next presses will be, from -1 to 1. Drawn again after each press.
   private receiveError = randomError();
+  private diveError = randomError();
   private swingError = randomError();
   private serveError = randomError();
 
   constructor(
     private readonly player: PlayerState,
     private readonly ball: BallState,
+    private readonly opponents: readonly PlayerState[],
   ) {}
 
   update(deltaSeconds: number): void {
     const { player, ball } = this;
-    if (ball.lastTouch?.kind === 'block') {
-      this.sinceBlock = ball.lastTouch === this.lastBlock ? this.sinceBlock + deltaSeconds : 0;
-      this.lastBlock = ball.lastTouch;
-    }
+    this.sinceTouch = ball.lastTouch === this.lastTouch ? this.sinceTouch + deltaSeconds : 0;
+    this.lastTouch = ball.lastTouch;
     if (player.action.kind === 'serve') {
       this.serve(player.action, deltaSeconds);
       return;
@@ -60,10 +70,11 @@ export class CpuController {
       return;
     }
 
+    player.commands.isHoldingBlock = false; // unless block() says otherwise below
     let spot: THREE.Vector3 | null = null;
     if (ball.landing === null) {
       // A ball off the own block is received like any other: the block did not count as a touch.
-      if (ball.lastTouch?.half !== player.half || ball.lastTouch.kind === 'block') spot = this.receive();
+      if (ball.lastTouch?.half !== player.half || ball.lastTouch.kind === 'block') spot = this.receive() ?? this.block() ?? this.defend();
       else if (player.setChoice !== null) spot = this.set(player.setChoice);
       else spot = this.attack() ?? this.freeBall();
     }
@@ -98,14 +109,121 @@ export class CpuController {
   /** Takes the other team's ball if it is this player's to take. */
   private receive(): THREE.Vector3 | null {
     const { ball } = this;
-    if (ball.lastTouch?.kind === 'block' && this.sinceBlock < CPU.blockReactionSeconds) return null;
+    if (this.isStillReacting()) return null;
     const time = secondsToFallTo(ball, RECEIVE.platform.height);
     if (time === null || time < RECEIVE.timing.tooLate || !this.isComing()) return null;
 
     const spot = this.underBall(time);
     if (!this.isMine(spot, time)) return null;
-    this.bumpOnTime(spot, time);
+    return this.play(spot, time);
+  }
+
+  private isStillReacting(): boolean {
+    const kind = this.ball.lastTouch?.kind;
+    return (kind === 'spike' || kind === 'block') && this.sinceTouch < CPU.reactionSeconds[kind];
+  }
+
+  /** Waits at the net during the other team's pass, then lines up with one of the shots and jumps with the spiker. */
+  private block(): THREE.Vector3 | null {
+    const { player, ball } = this;
+    const touch = ball.lastTouch;
+    if (player.role !== 'setter' || touch === null || !isBlockTime(player, ball)) return null;
+    if (touch.kind === 'receive' ? touch.number !== 1 : touch.kind !== 'set') return null;
+
+    if (this.blocking === null || (touch.kind === 'receive' && this.blocking.pass !== touch)) {
+      const { chance, lineUpError, hold, jumpError } = CPU.block;
+      this.blocking = {
+        pass: touch,
+        isOn: Math.random() < chance,
+        guess: Math.random(),
+        errorX: lineUpError * randomError(),
+        hold: hold.aim + hold.error * randomError(),
+        jumpError: jumpError * randomError(),
+      };
+    }
+    const { isOn, guess, errorX, hold, jumpError } = this.blocking;
+    const isLoading = player.action.kind === 'block' && player.action.phase === 'load';
+    if (!isLoading && (!isOn || this.isTeammateAtNet())) return null;
+
+    const spot = new THREE.Vector3(0, 0, sideSign(player.half) * CPU.block.netDistance);
+    const x = setArrivalX(ball);
+    const untilHit = secondsToFallTo(ball, SET.target.height);
+    if (x === null || untilHit === null) return spot; // not set yet, or too late: a loaded jump goes off now
+
+    const aims = usefulAims(x);
+    const aim = aims[Math.floor(guess * aims.length)];
+    const side = HALF_WIDTH - PLAYER_RADIUS;
+    spot.x = THREE.MathUtils.clamp(crossingX(x, shotTarget(touch.half, x, aim)) + errorX, -side, side);
+
+    const riseSeconds = Math.sqrt((2 * BLOCK.jumpHeight) / GRAVITY);
+    const untilJump = untilHit + CPU.block.spikeSeconds - riseSeconds + jumpError;
+    if (isLoading) {
+      player.commands.isHoldingBlock = untilJump > 0;
+      return spot;
+    }
+    const isLinedUp = Math.abs(player.position.x - spot.x) <= CPU.block.lineUpRange;
+    const isSpikeComing = this.opponents.some(({ action }) => action.kind === 'spike');
+    if (player.action.kind === 'free' && isSpikeComing && isLinedUp && untilJump > 0 && untilJump <= hold) {
+      player.commands.press('block');
+      player.commands.isHoldingBlock = true;
+    }
     return spot;
+  }
+
+  private isTeammateAtNet(): boolean {
+    const { teammate } = this.player;
+    if (teammate === null) return false;
+    return teammate.action.kind === 'block' || teammate.position.z * sideSign(teammate.half) <= BLOCK.maxStartDistance;
+  }
+
+  /** Waits where the other team's set may be spiked to, and holds that spot until the spike has been read. */
+  private defend(): THREE.Vector3 | null {
+    const { ball } = this;
+    const touch = ball.lastTouch;
+    if (touch?.kind === 'spike' || (touch?.kind === 'block' && this.isStillReacting())) return this.defense?.spot ?? null;
+    const x = setArrivalX(ball);
+    if (touch === null || x === null) return null;
+
+    if (this.defense?.set !== touch) {
+      const { readError } = CPU.defense;
+      this.defense = {
+        set: touch,
+        guess: Math.random(),
+        errorX: readError * randomError(),
+        errorZ: readError * randomError(),
+        spot: this.home(),
+      };
+    }
+    const { guess, errorX, errorZ, spot } = this.defense;
+    const shots = this.shotsToCover(touch, x);
+    const guessed = shots[Math.min(Math.floor(guess * shots.length), shots.length - 1)];
+    spot.set(0, 0, 0);
+    for (const shot of shots) spot.add(shot);
+    spot.divideScalar(shots.length).lerp(guessed, CPU.defense.commit);
+    // Off by the error, but never further than a player may go.
+    const sign = sideSign(this.player.half);
+    const { clamp } = THREE.MathUtils;
+    const depth = clamp((spot.z + errorZ) * sign, PLAYER_RADIUS, HALF_LENGTH - PLAYER_RADIUS);
+    const side = HALF_WIDTH - PLAYER_RADIUS;
+    return spot.set(clamp(spot.x + errorX, -side, side), 0, depth * sign);
+  }
+
+  /** The shots that are this player's, from left to right. A blocker takes some away, otherwise the two share the court. */
+  private shotsToCover(set: BallTouch, x: number): THREE.Vector3[] {
+    const { player } = this;
+    const { teammate } = player;
+    const shots = usefulAims(x)
+      .map((aim) => shotTarget(set.half, x, aim))
+      .map((target) => new THREE.Vector3(target.x, 0, target.z))
+      .sort((a, b) => a.x - b.x);
+    if (teammate === null) return shots;
+
+    if (this.isTeammateAtNet()) {
+      const open = shots.filter((shot) => Math.abs(crossingX(x, shot) - teammate.position.x) > BLOCK.maxReach);
+      return open.length > 0 ? open : shots;
+    }
+    const half = Math.ceil(shots.length / 2); // three shots: both lean toward the middle one
+    return player.position.x < teammate.position.x ? shots.slice(0, half) : shots.slice(-half);
   }
 
   /** The third touch when there is nothing to spike: gets it over the net. */
@@ -118,9 +236,43 @@ export class CpuController {
   private bump(): THREE.Vector3 | null {
     const time = secondsToFallTo(this.ball, RECEIVE.platform.height);
     if (time === null || time < RECEIVE.timing.tooLate) return null;
-    const spot = this.underBall(time);
+    return this.play(this.underBall(time), time);
+  }
+
+  /** Goes to the ball and plays it: standing if there is time to get there, otherwise with a dive. */
+  private play(spot: THREE.Vector3, time: number): THREE.Vector3 {
+    const short = this.player.position.distanceTo(spot) - this.runIn(spot, time);
+    if (short > CPU.dive.standingReach) return this.diveOnTime() ?? spot;
     this.bumpOnTime(spot, time);
     return spot;
+  }
+
+  /** How far this player gets toward a spot in that time, from the speed it has now. */
+  private runIn(spot: THREE.Vector3, seconds: number): number {
+    const { position, velocity } = this.player;
+    const speed = spot.clone().sub(position).setY(0).normalize().dot(velocity);
+    const speedingUp = THREE.MathUtils.clamp((PLAYER_MAX_SPEED - speed) / PLAYER_ACCELERATION, 0, Math.max(seconds, 0));
+    const run = speed * speedingUp + 0.5 * PLAYER_ACCELERATION * speedingUp * speedingUp;
+    return run + PLAYER_MAX_SPEED * Math.max(seconds - speedingUp, 0);
+  }
+
+  /** Dives when the ball is about to come down, if there is hope. Returns the way to go on the frame it does. */
+  private diveOnTime(): THREE.Vector3 | null {
+    const { player, ball } = this;
+    const time = secondsToFallTo(ball, DIVE.platform.full.height);
+    if (player.action.kind !== 'free' && player.action.kind !== 'set') return null;
+    if (time === null || time <= 0 || time > CPU.dive.lead + CPU.dive.error * this.diveError) return null;
+
+    const target = ball.position.clone().addScaledVector(ball.velocity, time).setY(0);
+    const way = target.clone().sub(player.position).setY(0);
+    const speed = way.clone().normalize().dot(player.velocity) + DIVE.push;
+    const reach = speed * time + divePlatformAt(time).forward + DIVE.maxReach;
+    const distance = way.length();
+    const isTheirs = player.teammate !== null && player.teammate.position.distanceTo(target) < distance;
+    if (isTheirs || distance > reach + CPU.dive.hope) return null;
+    player.commands.press('dive');
+    this.diveError = randomError();
+    return target;
   }
 
   /** Where to stand so that the ball comes down onto the platform, looking back along its flight. */
@@ -230,6 +382,12 @@ export class CpuController {
     commands.moveX = way.x;
     commands.moveZ = way.z;
   }
+}
+
+/** Where along the net a spike hit at `fromX` passes over it on the way to its target. */
+function crossingX(fromX: number, target: { x: number; z: number }): number {
+  const { netDistance } = SET.target;
+  return THREE.MathUtils.lerp(fromX, target.x, netDistance / (netDistance + Math.abs(target.z)));
 }
 
 function canArrive(distance: number, seconds: number): boolean {

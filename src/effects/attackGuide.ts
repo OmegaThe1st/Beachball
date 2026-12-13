@@ -1,6 +1,5 @@
 import * as THREE from 'three';
-import { SET, SPIKE } from '../gameplay/actionConfig';
-import { secondsToFallTo } from '../gameplay/ballPrediction';
+import { SPIKE } from '../gameplay/actionConfig';
 import { PlayerState, SpikeAction, dutyOf } from '../gameplay/playerState';
 import {
   approachStart,
@@ -10,6 +9,7 @@ import {
   secondsSinceTakeoff,
   secondsUntilApproach,
   secondsUntilHit,
+  setArrivalX,
   shotTarget,
   usefulAims,
 } from '../gameplay/spike';
@@ -112,10 +112,8 @@ export class AttackGuide {
 /** Where the other team's set can be spiked to, or nothing if there is no such set in the air. */
 function possibleShots(player: PlayerState, ball: BallState): { x: number; z: number }[] {
   const touch = ball.lastTouch;
-  if (ball.landing !== null || touch?.kind !== 'set' || touch.half === player.half) return [];
-  const fall = secondsToFallTo(ball, SET.target.height);
-  if (fall === null || fall < 0) return [];
-  const x = ball.position.x + ball.velocity.x * fall;
+  const x = setArrivalX(ball);
+  if (x === null || touch === null || touch.half === player.half) return [];
   return usefulAims(x).map((aim) => shotTarget(touch.half, x, aim));
 }
 

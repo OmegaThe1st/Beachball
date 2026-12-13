@@ -284,6 +284,13 @@ export function shotTarget(half: CourtHalf, fromX: number, aim: Aim): { x: numbe
   return { x: aim * SPIKE.angled.x, z: -sign * SPIKE.angled.depth };
 }
 
+/** Where along the net a set on its way can be spiked, in world x, or null if no set is coming down. */
+export function setArrivalX(ball: BallState): number | null {
+  if (ball.landing !== null || ball.lastTouch?.kind !== 'set') return null;
+  const fall = secondsToFallTo(ball, SET.target.height);
+  return fall === null || fall < 0 ? null : ball.position.x + ball.velocity.x * fall;
+}
+
 /** The aims that make a difference. From the side of the court, the near sideline is the same as straight. */
 export function usefulAims(fromX: number): Aim[] {
   if (Math.abs(fromX) < SPIKE.angled.x / 2) return [-1, 0, 1];
