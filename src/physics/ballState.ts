@@ -35,6 +35,15 @@ export interface BallTouch {
   number: number;    // which of the team's three touches it is. 0 = a serve or a block, which do not count
 }
 
+/** A sideways push that keeps changing direction, so the ball swerves. It never changes the height or the timing. */
+export interface BallFloat {
+  elapsed: number;  // seconds since the launch
+  start: number;    // the ball flies straight until then
+  strength: number; // the strongest push, in m/s^2
+  rate: number;     // radians per second: how quickly the push changes direction
+  phase: number;    // radians: where in its back and forth the push begins, which decides the way it swerves
+}
+
 /**
  * Everything physics knows about the ball. No meshes or rendering in here:
  * the visual just reads this, and gameplay systems can read or modify it.
@@ -49,6 +58,7 @@ export interface BallState {
   netContactCount: number;        // how many separate net touches since the last reset
   landing: BallLanding | null;    // null until the first sand contact
   isOverCourt: boolean;           // live: is the ball above the court area right now
+  float: BallFloat | null;        // null for a normal flight. Ends at the next hit, the net or the sand
   lastTouch: BallTouch | null;    // null until a player touches it. Physics ignores this
 }
 
@@ -71,6 +81,7 @@ export function createBallState(position: Point3, radius: number = BALL_RADIUS):
     netContactCount: 0,
     landing: null,
     isOverCourt: isFootprintOverCourt(position.x, position.z, radius),
+    float: null,
     lastTouch: null,
   };
 }
@@ -84,6 +95,7 @@ export function resetBall(state: BallState, position: Point3): void {
   state.isTouchingNet = false;
   state.netContactCount = 0;
   state.landing = null;
+  state.float = null;
   state.lastTouch = null;
   state.isOverCourt = isFootprintOverCourt(position.x, position.z, state.radius);
 }
@@ -92,6 +104,7 @@ export function resetBall(state: BallState, position: Point3): void {
  * Gives the ball a new velocity and spin from wherever it is now. This is the one entry point
  * future gameplay (serve, set, spike...) will use: same physics, different numbers.
  * It does not clear the landing or net records; use resetBall for a fresh start.
+ * The flight is a normal one. For a floating ball, set `float` afterwards.
  */
 export function launchBall(
   state: BallState,
@@ -101,4 +114,5 @@ export function launchBall(
   state.velocity.set(velocity.x, velocity.y, velocity.z);
   state.angularVelocity.set(angularVelocity.x, angularVelocity.y, angularVelocity.z);
   state.phase = 'inFlight';
+  state.float = null;
 }

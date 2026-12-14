@@ -17,7 +17,7 @@ import {
   SAND_SPIN_RETENTION,
   SETTLE_SPEED,
 } from '../world/constants';
-import { BallState, isFootprintOverCourt } from './ballState';
+import { BallFloat, BallState, isFootprintOverCourt } from './ballState';
 
 // Reused every step to avoid creating garbage objects.
 const gravityVector = new THREE.Vector3(0, -GRAVITY, 0);
@@ -73,18 +73,28 @@ function substep(state: BallState, dt: number): void {
   state.position.addScaledVector(state.velocity, dt).addScaledVector(acceleration, 0.5 * dt * dt);
   state.velocity.addScaledVector(acceleration, dt);
 
+  if (state.float) state.float.elapsed += dt;
+
   collideWithNet(state, zBeforeMove);
   collideWithSand(state, dt);
+  if (state.isTouchingNet || state.landing !== null) state.float = null;
 
   state.isOverCourt = isFootprintOverCourt(state.position.x, state.position.z, state.radius);
 }
 
-/**
- * Total acceleration on the ball. Only gravity for now. A future milestone can add a spin-induced
- * (Magnus) force here using state.angularVelocity, without touching the rest of the physics.
- */
-function computeAcceleration(_state: BallState, out: THREE.Vector3): THREE.Vector3 {
-  return out.copy(gravityVector);
+/** Total acceleration on the ball: gravity, and the sideways push of a floating serve. */
+function computeAcceleration({ float }: BallState, out: THREE.Vector3): THREE.Vector3 {
+  out.copy(gravityVector);
+  if (float && float.elapsed >= float.start) {
+    out.x = float.strength * Math.sin(float.rate * (float.elapsed - float.start) + float.phase);
+  }
+  return out;
+}
+
+/** How far a float has moved the ball sideways, `seconds` after the launch. */
+export function floatDrift({ start, strength, rate, phase }: BallFloat, seconds: number): number {
+  const t = Math.max(seconds - start, 0);
+  return (strength / rate) * (t * Math.cos(phase) - (Math.sin(rate * t + phase) - Math.sin(phase)) / rate);
 }
 
 /**

@@ -210,12 +210,21 @@ export const SERVE = {
   timing: { tooLate: -0.06, perfectFrom: 0.02, perfectTo: 0.13, tooEarly: 0.32 },
   qualityAtTimingEdge: 0.25,
   // Only this small part of the clean window makes a PERFECT serve (about 3 frames at 60 per second). It is the one
-  // to give a special flight later. Every other clean serve is a good one, with at most this quality.
+  // that floats. Every other clean serve is a good one, with at most this quality.
   perfect: { from: 0.05, to: 0.1 },
   bestWithoutPerfect: 0.85,
   minSwingSeconds: 0.05,
   followThroughSeconds: 0.25,
   recoverySeconds: 0.1,
+
+  // The swerve of a perfect serve: a push sideways that changes direction, so the place to receive it keeps
+  // moving. Only sideways: its height and timing stay honest.
+  float: {
+    start: 0.12,         // seconds after the hit
+    strength: 10,        // m/s^2. 14 felt great too, but is saved for a jump float
+    period: 0.8,         // seconds for the push to go one way and back
+    sidelineMargin: 0.3, // meters: it never swerves out over the sideline by itself
+  },
 
   // The shot: straight ahead and deep.
   depth: 6.4,
@@ -329,6 +338,7 @@ export interface CpuSkill {
   // A hard hit changes the ball's direction too suddenly to read at once.
   reactionSeconds: { spike: number; block: number };
   readError: number; // meters: how far off a spike's possible spot it may stand, either way. The main dial for how many it digs
+  floatError: number; // meters: how far off it may judge a floating serve, either way. The main dial for how strong one is
   block: {
     chance: number;      // otherwise it stays back and defends
     lineUpError: number; // meters, either way
@@ -346,6 +356,7 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
   easy: {
     reactionSeconds: { spike: 0.36, block: 0.4 },
     readError: 3.6,
+    floatError: 1.8,
     block: { chance: 0.5, lineUpError: 0.7, jumpError: 0.4 },
     receiveError: 0.12, // much more than this and it misses the receive altogether, so every serve is an ace
     diveError: 0.13,
@@ -355,6 +366,7 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
   medium: {
     reactionSeconds: { spike: 0.25, block: 0.28 },
     readError: 2.4,
+    floatError: 1.5,
     block: { chance: 0.85, lineUpError: 0.45, jumpError: 0.26 },
     receiveError: 0.1,
     diveError: 0.09,
@@ -364,6 +376,7 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
   hard: {
     reactionSeconds: { spike: 0.18, block: 0.2 },
     readError: 1.5,
+    floatError: 1.2,
     block: { chance: 0.95, lineUpError: 0.25, jumpError: 0.15 },
     receiveError: 0.05,
     diveError: 0.05,

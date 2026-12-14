@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { stepBall } from '../physics/ballPhysics';
-import { BallState, CourtHalf, Point3, launchBall, resetBall } from '../physics/ballState';
-import { GRAVITY, HALF_LENGTH, NET_HEIGHT } from '../world/constants';
+import { floatDrift, stepBall } from '../physics/ballPhysics';
+import { BallFloat, BallState, CourtHalf, Point3, launchBall, resetBall } from '../physics/ballState';
+import { GRAVITY, HALF_LENGTH, HALF_WIDTH, NET_HEIGHT } from '../world/constants';
 import { SERVE, TOUCH_LOCKOUT_SECONDS } from './actionConfig';
 import { secondsToFallTo } from './ballPrediction';
 import { followCurve } from './curve';
@@ -144,7 +144,7 @@ function fallPast(ball: BallState, fall: number, untilContact: number): number {
   return Math.max(heightAt(fall) - heightAt(untilContact), 0);
 }
 
-/** A flat, spinless ball straight ahead. Early grazes the top of the net, late goes into it. */
+/** A flat, spinless ball straight ahead. A perfect one floats. Early grazes the top of the net, late goes into it. */
 function hit(player: PlayerState, swing: Swing, ball: BallState): ContactEvent {
   const { tooLate, perfectFrom, perfectTo, tooEarly } = SERVE.timing;
   const early = clamp((swing.lead - perfectTo) / (tooEarly - perfectTo), 0, 1);
@@ -167,6 +167,7 @@ function hit(player: PlayerState, swing: Swing, ball: BallState): ContactEvent {
   const velocity = velocityToArrive(from, to, seconds);
   velocity.y -= SERVE.lateDrop * late * late; // squared, so a slightly late hit still clears the tape
   launchBall(ball, velocity, { x: -sign * SERVE.spin, y: 0, z: 0 });
+  if (isPerfect) ball.float = pickFloat(from.x, seconds);
 
   player.touchLockout = TOUCH_LOCKOUT_SECONDS;
   const event: ContactEvent = {
@@ -180,6 +181,17 @@ function hit(player: PlayerState, swing: Swing, ball: BallState): ContactEvent {
   };
   player.lastContact = event;
   return event;
+}
+
+/** A random swerve, so nobody can know which way it goes. One that would carry the ball out goes the other way. */
+function pickFloat(x: number, seconds: number): BallFloat {
+  const { start, strength, period, sidelineMargin } = SERVE.float;
+  const rate = (2 * Math.PI) / period;
+  const float: BallFloat = { elapsed: 0, start, strength, rate, phase: Math.random() * 2 * Math.PI };
+  const drift = floatDrift(float, seconds);
+  const isLeavingCourt = Math.abs(x + drift) > HALF_WIDTH - sidelineMargin && drift * x > 0;
+  if (isLeavingCourt) float.phase += Math.PI; // the exact mirror image
+  return float;
 }
 
 function judge(quality: number, isEarly: boolean): ContactVerdict {

@@ -36,6 +36,8 @@ export class CpuController {
   setTempo: SetTempo | null = null;
   /** Where along the baseline to serve from, in world x, or null to pick a spot for every serve. */
   serveX: number | null = null;
+  /** Serves without its usual error, so every serve is a perfect one. */
+  servesPerfectly = false;
 
   private planned: { pass: BallTouch; position: SetPosition; tempo: SetTempo } | null = null;
   private serving: { action: ServeAction; x: number; wait: number } | null = null;
@@ -47,6 +49,8 @@ export class CpuController {
   /** What it makes of the attack that began with this pass. `guess` picks the shot to block. */
   private blocking: { pass: BallTouch; isOn: boolean; guess: number; errorX: number; hold: number; jumpError: number } | null =
     null;
+  /** How far to the side it misjudges this floating serve, in world x. */
+  private floatRead: { serve: BallTouch; errorX: number } | null = null;
   // How far off the next presses will be, from -1 to 1. Drawn again after each press.
   private receiveError = randomError();
   private diveError = randomError();
@@ -110,7 +114,8 @@ export class CpuController {
     }
     if (action.phase !== 'toss' || action.swing !== null) return;
     const { perfectFrom, perfectTo } = SERVE.timing;
-    const lead = (perfectFrom + perfectTo) / 2 + this.skill.serveError * this.serveError;
+    const error = this.servesPerfectly ? 0 : this.skill.serveError * this.serveError;
+    const lead = (perfectFrom + perfectTo) / 2 + error;
     const time = secondsToFallTo(ball, SERVE.contact.height);
     if (time === null || time > lead) return;
     player.commands.press('serve');
@@ -125,8 +130,19 @@ export class CpuController {
     if (time === null || time < RECEIVE.timing.tooLate || !this.isComing()) return null;
 
     const spot = this.underBall(time);
+    spot.x += this.misreadFloat();
     if (!this.isMine(spot, time)) return null;
     return this.play(spot, time);
+  }
+
+  /** The swerve of a floating serve is hard to judge, so the player stands a little off to one side. Other balls are read exactly. */
+  private misreadFloat(): number {
+    const { lastTouch, float } = this.ball;
+    if (lastTouch === null || float === null) return 0;
+    if (this.floatRead?.serve !== lastTouch) {
+      this.floatRead = { serve: lastTouch, errorX: this.skill.floatError * randomError() };
+    }
+    return this.floatRead.errorX;
   }
 
   private isStillReacting(): boolean {

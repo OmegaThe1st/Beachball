@@ -91,6 +91,8 @@ export function installBallDebug(
       passToSetter(to, 3.2 + Math.random() * 1.2);
     } else if (code === 'KeyG') {
       passToRedSetter();
+    } else if (code === 'KeyU') {
+      opponentController.servesPerfectly = !opponentController.servesPerfectly;
     } else if (code === 'KeyT') {
       clock.timeScale = clock.timeScale === 1 ? SLOW_MOTION_SCALE : 1;
     } else {
@@ -108,6 +110,7 @@ export function installBallDebug(
   onDebugOff(() => {
     clock.timeScale = 1;
     opponentController.serveX = null;
+    opponentController.servesPerfectly = false;
   });
 
   const consoleApi: ConsoleApi = {
@@ -124,6 +127,7 @@ export function installBallDebug(
     'BALL DEBUG (temporary)',
     ...PRESETS.map((preset) => `${preset.key.replace('Digit', '')}  ${preset.label}`),
     ...RED_SERVES.map((serve) => `${serve.key.replace('Digit', '')}  ${serve.label}`),
+    'U  Red serves always float: on / off',
     'V  Teammate pass to the setter',
     'B  Teammate pass, off target',
     'G  Red team attacks (practise the block)',
@@ -148,6 +152,7 @@ export function installBallDebug(
       `pos:   ${fmt(position.x)} ${fmt(position.y)} ${fmt(position.z)}\n` +
       `speed: ${velocity.length().toFixed(2)} m/s\n` +
       `over court: ${state.isOverCourt ? 'yes' : 'no'}\n` +
+      `red always floats: ${opponentController.servesPerfectly ? 'ON' : 'off'}\n` +
       `net touches: ${state.netContactCount}\n` +
       `first sand contact: ${landingText}`;
     requestAnimationFrame(refresh);
