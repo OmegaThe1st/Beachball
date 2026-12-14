@@ -8,13 +8,14 @@ import { PlayerVisual } from './entities/player';
 import { KeyboardInput } from './input/keyboard';
 import { HumanController } from './input/humanController';
 import { CpuController } from './input/cpuController';
-import { CPU } from './gameplay/actionConfig';
+import { CPU, CPU_SKILL } from './gameplay/actionConfig';
 import { isLandingDive } from './gameplay/dive';
 import { Match } from './gameplay/match';
 import { updatePlayerActions } from './gameplay/playerActions';
 import { ContactEvent, PlayerState, createPlayerState, setRole } from './gameplay/playerState';
 import { updatePlayerMovement } from './systems/playerMovement';
 import { updatePlayerFacing } from './systems/playerFacing';
+import { separateTeammates } from './systems/playerSeparation';
 import { BallVisual } from './entities/ball';
 import { AttackGuide } from './effects/attackGuide';
 import { ContactEffects } from './effects/contactEffects';
@@ -118,9 +119,10 @@ const viewDebug = installViewDebug(gameCamera.camera); // temporary camera compa
 let mode: GameMode | null = null;
 const keyHints = new KeyHints(human, humanController);
 const menu = new Menu({
-  start(newMode, role) {
+  start(newMode, role, difficulty) {
     setRole(human, role);
     setRole(teammate, role === 'setter' ? 'spiker' : 'setter');
+    for (const controller of [opponentController, opponentSetterController]) controller.skill = CPU_SKILL[difficulty];
     switchMode(newMode);
   },
   quit: () => switchMode(null),
@@ -173,6 +175,8 @@ startGameLoop(
       if (isLandingDive(state, deltaSeconds)) contactEffects.kickSand(state.position, 1);
       updatePlayerFacing(state, ballState, deltaSeconds);
     }
+    separateTeammates(human, teammate, deltaSeconds);
+    separateTeammates(opponent, opponentSetter, deltaSeconds);
     // A spiked, blocked or served ball leaves on the next frame, so the hit pause shows it on the hand and not already far away.
     if (!isHit) stepBall(ballState, deltaSeconds);
 
@@ -186,7 +190,9 @@ startGameLoop(
     choiceLabel.update(human, ballState, gameCamera.camera);
     setChoicePanel.update(human, deltaSeconds);
     scoreboard.update(match);
-    scenery.update(deltaSeconds, mode === 'match' && match.lastPoint !== null, ballState.position);
+    // The crowd cheers after a point, and again while a set point is about to be served.
+    const isCrowdUp = match.isCelebrating || (match.setPoint !== null && match.isWaiting);
+    scenery.update(deltaSeconds, mode === 'match' && isCrowdUp, ballState.position);
     keyHints.update(ballState);
 
     for (const { state } of players) state.commands.endFrame(deltaSeconds);

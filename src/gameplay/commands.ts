@@ -1,5 +1,5 @@
 /** Something a player can be told to do with one press. What it means is up to the actions. */
-export type ActionCommand = 'serve' | 'receive' | 'dive' | 'spike' | 'block' | 'cyclePosition' | 'cycleTempo';
+export type ActionCommand = 'serve' | 'receive' | 'dive' | 'spike' | 'block' | 'cyclePosition' | 'cycleTempo' | 'skip';
 
 /** How long a press waits for its moment before it is forgotten, in game seconds. */
 export const COMMAND_QUEUE_SECONDS = 0.15;

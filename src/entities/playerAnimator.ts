@@ -22,6 +22,20 @@ import { LEFT, RIGHT, RigPose, SIDES, STANDING_PELVIS_HEIGHT, createRigPose, toH
 const READY = { pelvisDrop: 0.13, forwardTilt: 0.3, hand: { x: 0.2, y: -0.34, z: -0.3 } };
 const BREATH = { height: 0.008, perSecond: 0.35 };
 
+// Both hands on the dead ball: picking it up, holding it, throwing it and catching it. The body follows from how
+// low the hands are: down on the sand it folds over the knees, and it straightens as they come up.
+const HOLD = {
+  hand: { x: 0.14, y: -0.02, z: 0.03 }, // from the ball's center
+  reach: 0.62,                 // no further out from the feet than this...
+  height: { from: 0.14, to: 1.85 }, // ...and no lower or higher
+  straightAt: 1,               // the hands are this high or higher
+  drop: { high: 0.07, low: 0.5 },
+  tilt: { high: 0.08, low: 1.05 },
+  inRate: 12,
+  outRate: 6,
+  followRise: 1.2,             // meters per second the hands go on rising after the throw
+};
+
 // Running.
 const RUN = {
   pelvisDrop: 0.08,
@@ -41,9 +55,11 @@ const RECEIVE = {
   hand: { x: 0.035, y: -0.21, z: -0.46 },
   inRate: 26,          // per second: the platform snaps out...
   outRate: 9,          // ...and relaxes more slowly
-  maxReach: 0.6,       // meters the hands can go from their usual place to meet the ball
+  maxReach: 1.35,      // meters the hands can go from their usual place to meet the ball
   leanPerReach: 0.45,  // radians the chest tips toward an off-center ball, per meter
-  shiftPerReach: 0.3,  // meters the hips follow it, per meter
+  shiftPerReach: 0.4,  // meters the hips follow it, per meter
+  // A ball further off than `from` is met with a lunge: the near foot goes out and the hips sink, per meter beyond that.
+  lunge: { from: 0.45, step: 0.75, drop: 0.14 },
   liftHips: 0.13,      // after contact the legs push up...
   liftHands: 0.2,      // ...and the arms follow through
   liftRate: 35,        // per second, going up
@@ -250,6 +266,8 @@ export class PlayerAnimator {
   private diveAmount = 0;    // 0 = not diving, 1 = the poses in DIVE_KEYS
   private diveTime = 0;      // seconds since it began; keeps running while the player stands up
   private readonly diveReach = new THREE.Vector3(); // where the platform goes to meet the ball, from its usual place
+  private holdAmount = 0;    // 0 = not holding the dead ball, 1 = the hands are on it
+  private readonly holdPoint = new THREE.Vector3(); // where it is, from the feet
   private cheerAmount = 0;   // 0 = not celebrating, 1 = the poses in CHEER
   private readonly cheer = { drop: 0, tilt: 0, hop: 0, hipsBack: 0, elbowsUp: 0, hands: [new THREE.Vector3(), new THREE.Vector3()] };
   private seenContact: ContactEvent | null = null;
@@ -277,6 +295,9 @@ export class PlayerAnimator {
     this.updateSpike(state, lookAt, deltaSeconds);
     this.updateBlock(state, lookAt, deltaSeconds);
     this.updateDive(state, deltaSeconds);
+    this.updateHold(state, lookAt, deltaSeconds);
+    const hold = this.holdAmount;
+    const holdLow = THREE.MathUtils.clamp((HOLD.straightAt - this.holdPoint.y) / (HOLD.straightAt - HOLD.height.from), 0, 1);
     const block = this.blockAmount;
     const receive = this.receiveAmount;
     const set = this.setAmount;
@@ -328,6 +349,7 @@ export class PlayerAnimator {
       deltaSeconds,
     );
     this.footwork.writeTo(pose.feet, state.position);
+    const lunge = this.lunge(pose, yaw, leadFoot) * receive;
     if (isServe) {
       const backFoot = pose.feet[1 - leadFoot];
       backFoot.ankle.y += SERVE_HEEL.height * bodySwing * spike;
@@ -351,9 +373,10 @@ export class PlayerAnimator {
     this.bob += (wantedBob - this.bob) * follow;
     const breath = Math.sin(2 * Math.PI * BREATH.perSecond * this.breathTime) * BREATH.height * (1 - run);
     const moveDrop = THREE.MathUtils.lerp(READY.pelvisDrop, RUN.pelvisDrop, run) + BRAKE_DROP * this.brakeAmount;
-    const receiveDrop = RECEIVE.pelvisDrop - RECEIVE.liftHips * this.liftAmount;
+    const receiveDrop = RECEIVE.pelvisDrop + RECEIVE.lunge.drop * lunge - RECEIVE.liftHips * this.liftAmount;
     const handsDrop = THREE.MathUtils.lerp(THREE.MathUtils.lerp(moveDrop, receiveDrop, receive), this.setDrop, set);
-    const groundDrop = THREE.MathUtils.lerp(handsDrop, this.blockDrop, block);
+    const blockDrop = THREE.MathUtils.lerp(handsDrop, this.blockDrop, block);
+    const groundDrop = THREE.MathUtils.lerp(blockDrop, THREE.MathUtils.lerp(HOLD.drop.high, HOLD.drop.low, holdLow), hold);
     const drop = THREE.MathUtils.lerp(groundDrop, spikePose('drop'), spike);
     pose.pelvis
       .set(0, STANDING_PELVIS_HEIGHT - drop + (this.bob + breath) * (1 - spike), 0)
@@ -376,7 +399,9 @@ export class PlayerAnimator {
     const lowTilt = THREE.MathUtils.lerp(moveTilt, RECEIVE.forwardTilt, receive);
     const handsTilt = THREE.MathUtils.lerp(lowTilt, SET.forwardTilt, set);
     const blockTilt = THREE.MathUtils.lerp(BLOCK.tilt.load, BLOCK.tilt.air, this.blockArms);
-    const forwardTilt = THREE.MathUtils.lerp(THREE.MathUtils.lerp(handsTilt, blockTilt, block), spikePose('tilt'), spike);
+    const holdTilt = THREE.MathUtils.lerp(HOLD.tilt.high, HOLD.tilt.low, holdLow);
+    const groundTilt = THREE.MathUtils.lerp(THREE.MathUtils.lerp(handsTilt, blockTilt, block), holdTilt, hold);
+    const forwardTilt = THREE.MathUtils.lerp(groundTilt, spikePose('tilt'), spike);
     tilt.set(forward.x, 0, forward.z).multiplyScalar(forwardTilt).add(this.lean);
     tilt.x += this.reach.x * RECEIVE.leanPerReach * receive;
     tilt.z += this.reach.z * RECEIVE.leanPerReach * receive;
@@ -413,6 +438,13 @@ export class PlayerAnimator {
         .set(side * loadHand.x, loadHand.y, loadHand.z)
         .lerp(wantedHands.set(side * airHand.x + this.blockShift, airHand.y, airHand.z), this.blockArms);
       pose.hands[index].lerp(platform, block);
+      if (hold > 0) {
+        toHandSpace(pose, this.holdPoint, platform);
+        platform.x += side * HOLD.hand.x;
+        platform.y += HOLD.hand.y;
+        platform.z += HOLD.hand.z;
+        pose.hands[index].lerp(platform, hold);
+      }
 
       const isHitting = index !== leadFoot;
       if (isHitting) {
@@ -433,6 +465,25 @@ export class PlayerAnimator {
     }
 
     this.updateHead(state, lookAt, deltaSeconds);
+  }
+
+  /** Puts a foot out toward a ball that is far off-center. Returns how many meters beyond the usual reach it is. */
+  private lunge(pose: RigPose, yaw: number, leadFoot: number): number {
+    const { reach, receiveAmount } = this;
+    const distance = Math.hypot(reach.x, reach.z);
+    const beyond = Math.max(distance - RECEIVE.lunge.from, 0);
+    if (beyond === 0) return 0;
+    // The foot on the ball's side goes. Straight ahead it is the lead foot.
+    const forward = forwardOf(yaw);
+    const toRight = (reach.z * forward.x - reach.x * forward.z) / distance;
+    const bias = SIDES[leadFoot] * 0.3;
+    const step = (RECEIVE.lunge.step * beyond * receiveAmount) / distance;
+    for (const index of [LEFT, RIGHT]) {
+      const share = THREE.MathUtils.smoothstep(SIDES[index] * (toRight + bias), -0.15, 0.15);
+      pose.feet[index].ankle.x += reach.x * step * share;
+      pose.feet[index].ankle.z += reach.z * step * share;
+    }
+    return beyond;
   }
 
   /** Fades the receive pose in and out, and steers the hands toward the ball. */
@@ -551,26 +602,44 @@ export class PlayerAnimator {
     this.blockShift += ((isUp ? toBall * nearness : 0) - this.blockShift) * share(BLOCK.shiftRate);
   }
 
+  /** Puts both hands on the dead ball, or as near to it as they reach, and lets them follow through after a throw. */
+  private updateHold({ isHoldingBall, position }: PlayerState, ball: THREE.Vector3, deltaSeconds: number): void {
+    const rate = isHoldingBall ? HOLD.inRate : HOLD.outRate;
+    this.holdAmount += ((isHoldingBall ? 1 : 0) - this.holdAmount) * (1 - Math.exp(-rate * deltaSeconds));
+    if (this.holdAmount < 0.005) this.holdAmount = 0;
+    const { from, to } = HOLD.height;
+    if (isHoldingBall) {
+      this.holdPoint.subVectors(ball, position).setY(0).clampLength(0, HOLD.reach);
+      this.holdPoint.y = THREE.MathUtils.clamp(ball.y - position.y, from, to);
+    } else if (this.holdAmount > 0) {
+      this.holdPoint.y = Math.min(this.holdPoint.y + HOLD.followRise * deltaSeconds, to);
+    }
+  }
+
   /** Poses the body for a reaction to a point. Hops only lift the drawing; the player stays on the sand. */
   private updateCheer(state: PlayerState, leadFoot: number, deltaSeconds: number): void {
     const { pose, cheer } = this;
-    const { celebration, action, yaw } = state;
-    if (celebration === null) {
-      this.cheerAmount = 0; // it ends with everyone being placed for the serve, so there is nothing to fade
+    const { celebration, action, walkBack, yaw } = state;
+    // Walking back, the last pose fades out. Placed for the serve right away, there is nothing to fade.
+    if (celebration === null && (walkBack === null || this.cheerAmount < 0.01)) {
+      this.cheerAmount = 0;
       return;
     }
-    const isRunningToSlap = celebration.kind === 'highFive' && celebration.slap === null;
-    const isOn = celebration.elapsed > 0 && action.kind === 'free' && !this.footwork.isRunning && !isRunningToSlap;
+    const isRunningToSlap = celebration?.kind === 'highFive' && celebration.slap === null;
+    const isOn =
+      celebration !== null && celebration.elapsed > 0 && action.kind === 'free' && !this.footwork.isRunning && !isRunningToSlap;
     const share = (rate: number): number => 1 - Math.exp(-rate * deltaSeconds);
     const follow = this.cheerAmount < 0.02 ? 1 : share(CHEER.poseRate); // nothing to blend from yet
     this.cheerAmount += ((isOn ? 1 : 0) - this.cheerAmount) * share(CHEER.inRate);
 
-    const wanted = cheerPose(celebration);
-    cheer.drop += (wanted.drop - cheer.drop) * follow;
-    cheer.tilt += (wanted.tilt - cheer.tilt) * follow;
-    cheer.hop += (wanted.hop - cheer.hop) * follow;
-    cheer.hipsBack += (wanted.hipsBack - cheer.hipsBack) * follow;
-    cheer.elbowsUp += (wanted.elbowsUp - cheer.elbowsUp) * follow;
+    const wanted = celebration ? cheerPose(celebration) : null;
+    if (wanted) {
+      cheer.drop += (wanted.drop - cheer.drop) * follow;
+      cheer.tilt += (wanted.tilt - cheer.tilt) * follow;
+      cheer.hop += (wanted.hop - cheer.hop) * follow;
+      cheer.hipsBack += (wanted.hipsBack - cheer.hipsBack) * follow;
+      cheer.elbowsUp += (wanted.elbowsUp - cheer.elbowsUp) * follow;
+    }
 
     const amount = this.cheerAmount;
     const forward = forwardOf(yaw);
@@ -585,6 +654,7 @@ export class PlayerAnimator {
     setTiltedYaw(cheerRotation, tilt.set(forward.x, 0, forward.z).multiplyScalar(cheer.tilt).add(this.lean), yaw);
     pose.chestRotation.slerp(cheerRotation, amount);
 
+    if (celebration === null || wanted === null) return; // the hands stay where they were
     for (const index of [LEFT, RIGHT]) {
       const side = SIDES[index];
       const hand = index === leadFoot ? wanted.otherHand : wanted.hitHand;

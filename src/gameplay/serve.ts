@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { stepBall } from '../physics/ballPhysics';
-import { BallState, Point3, launchBall, resetBall } from '../physics/ballState';
+import { BallState, CourtHalf, Point3, launchBall, resetBall } from '../physics/ballState';
 import { GRAVITY, HALF_LENGTH, NET_HEIGHT } from '../world/constants';
 import { SERVE, TOUCH_LOCKOUT_SECONDS } from './actionConfig';
 import { secondsToFallTo } from './ballPrediction';
@@ -10,10 +10,16 @@ import { ContactEvent, ContactVerdict, PlayerState, ServeAction, Swing, placePla
 
 const { lerp, clamp, smoothstep } = THREE.MathUtils;
 
+/** Where a player stands to serve, before aiming. */
+export function serveSpot(half: CourtHalf): THREE.Vector3 {
+  const sign = sideSign(half);
+  return new THREE.Vector3(sign * SERVE.start.x, 0, sign * (HALF_LENGTH + SERVE.start.behindLine));
+}
+
 /** Puts the ball in a player's hands behind the baseline, whatever either was doing. Starts a rally. */
 export function startServe(player: PlayerState, ball: BallState): void {
-  const sign = sideSign(player.half);
-  placePlayer(player, sign * SERVE.start.x, sign * (HALF_LENGTH + SERVE.start.behindLine));
+  const spot = serveSpot(player.half);
+  placePlayer(player, spot.x, spot.z);
   resetBall(ball, fromFeet(player, SERVE.hold));
   ball.phase = 'guided';
   const touch = recordTouch(ball, player, 'serve');
@@ -143,9 +149,11 @@ function hit(player: PlayerState, swing: Swing, ball: BallState): ContactEvent {
   const { tooLate, perfectFrom, perfectTo, tooEarly } = SERVE.timing;
   const early = clamp((swing.lead - perfectTo) / (tooEarly - perfectTo), 0, 1);
   const late = clamp((perfectFrom - swing.lead) / (perfectFrom - tooLate), 0, 1);
-  const quality = lerp(1, SERVE.qualityAtTimingEdge, Math.max(early, late));
+  const isPerfect = swing.lead >= SERVE.perfect.from && swing.lead <= SERVE.perfect.to;
+  const clean = lerp(1, SERVE.qualityAtTimingEdge, Math.max(early, late));
+  const quality = isPerfect ? 1 : clean * SERVE.bestWithoutPerfect;
 
-  const verdict = judge(quality, early > 0);
+  const verdict = isPerfect ? 'perfect' : judge(clean, early > 0);
   const isGraze = verdict === 'early';
 
   const sign = sideSign(player.half);
@@ -175,13 +183,15 @@ function hit(player: PlayerState, swing: Swing, ball: BallState): ContactEvent {
 }
 
 function judge(quality: number, isEarly: boolean): ContactVerdict {
-  if (quality >= 0.85) return 'perfect';
   if (quality >= 0.6) return 'good';
   return isEarly ? 'early' : 'late';
 }
 
 /** A place in the world, given from the feet: `side` is toward the hitting arm, `forward` toward the net. */
-function fromFeet(player: PlayerState, place: { side: number; forward: number; height: number }): Point3 {
+export function fromFeet(
+  player: Pick<PlayerState, 'position' | 'half' | 'handedness'>,
+  place: { side: number; forward: number; height: number },
+): Point3 {
   const sign = sideSign(player.half);
   const armSide = player.handedness === 'right' ? 1 : -1;
   return {

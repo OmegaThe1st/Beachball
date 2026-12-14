@@ -11,6 +11,7 @@ const LABELS: Record<ActionCommand, string> = {
   block: 'Hold to block',
   cyclePosition: 'Set position',
   cycleTempo: 'Set tempo',
+  skip: 'Next serve',
 };
 
 /** Shows what the keys do right now. It asks the controller, so it always matches the real bindings. */

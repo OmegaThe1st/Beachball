@@ -17,7 +17,9 @@ export const RECEIVE = {
   // The platform: this far in front of the player, this high above the sand.
   platform: { forward: 0.42, height: 0.78 },
   perfectRadius: 0.28, // ball within this of the platform: perfect positioning...
-  maxReach: 0.95,      // ...falling off to here. Beyond it, the player cannot reach the ball
+  maxReach: 1.35,      // ...falling off to here, at the end of a lunge. Beyond it, the player cannot reach the ball
+  upwardCost: 1.4,     // a ball above the platform counts as this much further away: nobody lunges upward
+  triesWithin: 2.2,    // the arms still go toward a ball this close that they will not reach
   qualityAtMaxReach: 0.2,
 
   // Lead = seconds between the press and the ball's arrival. Negative = pressed after it arrived.
@@ -79,6 +81,7 @@ export const DIVE = {
   },
   perfectRadius: 0.3,
   maxReach: 0.75,
+  upwardCost: 1,
   qualityAtMaxReach: 0.2,
   timing: { tooLate: 0, perfectFrom: 0.08, perfectTo: 0.28, tooEarly: 0.36 },
   qualityAtTimingEdge: 0.35,
@@ -203,8 +206,13 @@ export const SERVE = {
 
   // Lead = seconds between the press and the ball reaching contact height, as in RECEIVE.
   // A press even earlier than tooEarly is ignored instead of wasting the toss.
+  // Between perfectFrom and perfectTo the hit is clean. Outside it, the serve starts to fail.
   timing: { tooLate: -0.06, perfectFrom: 0.02, perfectTo: 0.13, tooEarly: 0.32 },
   qualityAtTimingEdge: 0.25,
+  // Only this small part of the clean window makes a PERFECT serve (about 3 frames at 60 per second). It is the one
+  // to give a special flight later. Every other clean serve is a good one, with at most this quality.
+  perfect: { from: 0.05, to: 0.1 },
+  bestWithoutPerfect: 0.85,
   minSwingSeconds: 0.05,
   followThroughSeconds: 0.25,
   recoverySeconds: 0.1,
@@ -262,8 +270,39 @@ export const BLOCK = {
 export const MATCH = {
   pointsToWin: 11,
   winBy: 2,
-  pauseSeconds: 2, // from the point until everyone is placed for the next serve
+  pauseSeconds: 2, // from the point until everyone walks back into position
+  skipAfterSeconds: 0.6, // a skip before this is ignored: it was a late press for the ball that just landed
+  walkTimeoutSeconds: 12, // whoever is not in position this long after that is put there
   finalPauseSeconds: 4.5, // from the last point until the result screen
+} as const;
+
+/** The way back into position between rallies. */
+export const WALK_BACK = {
+  speed: 0.65,         // share of the top speed: an easy jog
+  netYawDistance: 0.8, // meters before the spot where the player turns back to the net
+  // One player fetches the ball and throws it to the server.
+  fetch: {
+    speed: 0.9,          // share of the top speed
+    reach: 0.45,         // stops this far from the ball...
+    minNetDistance: 0.7, // ...and from the net
+    // The spectators throw back a ball that rolled in among them (see STAND in scenery.ts), to a player in front of them.
+    stands: { x: 6.6, fromZ: -7.8, toZ: 0.8, waitAt: 6, apexHeight: 2 },
+    reachDownSeconds: 0.28,
+    pickUpSeconds: 0.35,
+  },
+  // In the player's hands, then the throw: the ball swings down and up, and leaves the hands at `release`.
+  hold: { forward: 0.42, height: 1.05 },
+  throw: {
+    seconds: 0.34,
+    release: { forward: 0.6, height: 1.7 },
+    maxTurnOff: 0.15,    // radians from facing the server
+    minNetDistance: 1.2, // steps back from the net before throwing over it
+    arriveAfter: 0.15,   // seconds after the server is there
+    apexHeight: 3.2,
+    netClearance: 0.3,
+    spin: 5,             // radians per second, visual only
+    catchSeconds: 0.3,   // before it arrives, the hands of whoever catches it go up
+  },
 } as const;
 
 /** The reactions after a point. */
@@ -282,7 +321,59 @@ export const CELEBRATION = {
   },
 } as const;
 
-/** CPU players of either team. They press the same commands as a person, so these only decide when and where. */
+export const DIFFICULTIES = ['easy', 'medium', 'hard'] as const;
+export type Difficulty = (typeof DIFFICULTIES)[number];
+
+/** How well a CPU player reads the game and how exact its presses are. It never changes speed, reach or physics. */
+export interface CpuSkill {
+  // A hard hit changes the ball's direction too suddenly to read at once.
+  reactionSeconds: { spike: number; block: number };
+  readError: number; // meters: how far off a spike's possible spot it may stand, either way. The main dial for how many it digs
+  block: {
+    chance: number;      // otherwise it stays back and defends
+    lineUpError: number; // meters, either way
+    jumpError: number;   // seconds around the perfect jump. The main dial for how many spikes are stuffed
+  };
+  // Seconds a press can be off, either way.
+  receiveError: number;
+  diveError: number;
+  swingError: number;
+  serveError: number;
+}
+
+/** The opponents play at the chosen difficulty. The human's teammate is always medium. */
+export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
+  easy: {
+    reactionSeconds: { spike: 0.36, block: 0.4 },
+    readError: 3.6,
+    block: { chance: 0.5, lineUpError: 0.7, jumpError: 0.4 },
+    receiveError: 0.12, // much more than this and it misses the receive altogether, so every serve is an ace
+    diveError: 0.13,
+    swingError: 0.13,
+    serveError: 0.13,
+  },
+  medium: {
+    reactionSeconds: { spike: 0.25, block: 0.28 },
+    readError: 2.4,
+    block: { chance: 0.85, lineUpError: 0.45, jumpError: 0.26 },
+    receiveError: 0.1,
+    diveError: 0.09,
+    swingError: 0.07,
+    serveError: 0.1, // about 1 in 12 goes into the net
+  },
+  hard: {
+    reactionSeconds: { spike: 0.18, block: 0.2 },
+    readError: 1.5,
+    block: { chance: 0.95, lineUpError: 0.25, jumpError: 0.15 },
+    receiveError: 0.05,
+    diveError: 0.05,
+    swingError: 0.03,
+    serveError: 0.07,
+  },
+};
+
+/** CPU players of either team. They press the same commands as a person, so these only decide when and where.
+ * What depends on the difficulty is in CPU_SKILL. */
 export const CPU = {
   // Where it waits between balls. x is to the right, facing the net. The human starts there too.
   home: {
@@ -297,41 +388,31 @@ export const CPU = {
   // out when the spiker cannot make it any more.
   claimRadius: 0.6,
   lungeReach: 0.6,      // counts as being there from this far away
-  // A hard hit changes the ball's direction too suddenly to read at once.
-  reactionSeconds: { spike: 0.25, block: 0.28 },
 
   // Defense: while the other team's set is in the air, each defender moves to where a spike may land.
   defense: {
-    readError: 2.4, // meters: how far off that spot it may stand, either way. The main dial for how many spikes it digs
-    commit: 0.5,    // with several shots to cover alone: how far it leans from their middle toward a guess
+    commit: 0.5, // with several shots to cover alone: how far it leans from their middle toward a guess
   },
   // The block: the setter's job, unless the teammate is at the net already. It picks one shot to take away and
   // lines up with it as soon as the set leaves the hands, so a fast set to the side can outrun it.
   block: {
-    chance: 0.85,       // otherwise it stays back and defends
     netDistance: 0.9,   // where it waits
-    lineUpError: 0.45,  // meters, either way
     lineUpRange: 0.8,   // does not jump when still this far from the spot
     hold: { aim: 0.38, error: 0.3 }, // how long it loads the legs. See BLOCK.hold
     spikeSeconds: 0.06, // from the hit until the ball passes the hands
-    jumpError: 0.26,    // around jumping so that the top meets the spike
   },
   // The dive, for a ball it cannot reach on its feet.
   dive: {
     standingReach: 0.75, // a ball this far off at its arrival is still received standing
-    lead: 0.22,          // seconds before the ball is low that it aims to start...
-    error: 0.09,         // ...and how far off it can be either way
+    lead: 0.22,          // seconds before the ball is low that it aims to start
     hope: 0.3,           // meters: still tries for a ball this far out of reach
   },
 
-  // Seconds before the ball's arrival it aims to press, and how far off it can be either way.
-  receiveLead: { aim: 0.09, error: 0.1 }, // a late press would let the ball drop
-  swingError: 0.07,     // around the middle of the tempo's perfect window
+  receiveLead: 0.09,    // seconds before the ball's arrival it aims to press. A late press would let the ball drop
 
   // The serve: walk to a spot along the baseline, then toss and hit.
   serve: {
     maxX: 2.8,          // a spot is picked up to this far from the middle
     holdSeconds: 1,     // at least this long with the ball in hand, so everyone can get ready
-    error: 0.1,         // around the middle of the perfect window. About 1 in 12 goes into the net
   },
 } as const;

@@ -128,6 +128,15 @@ export interface Celebration {
   isFinal: boolean; // after the last point of the match
 }
 
+/** The way back into position after a point. Like a celebration, it is only there between rallies. */
+export interface WalkBack {
+  to: THREE.Vector3;
+  speed: number;     // share of the top speed
+  face: THREE.Vector3 | null; // what to look at, or null to look where they are going and then at the net
+  isNeeded: boolean; // the next serve has to wait for this player. Anyone else may be steered away by a person
+  isDone: boolean;   // there, or a person took over
+}
+
 /** The one-word summary of a contact: how good it was or, if it was poor, the main reason. */
 export type ContactVerdict =
   | 'perfect'
@@ -178,6 +187,8 @@ export interface PlayerState {
   touchLockout: number;    // seconds until this player may touch the ball again
   lastContact: ContactEvent | null;
   celebration: Celebration | null; // only between rallies
+  walkBack: WalkBack | null;       // only between rallies, after the celebration
+  isHoldingBall: boolean;          // both hands are on the dead ball, or reaching for it
 }
 
 export function createPlayerState(half: CourtHalf, role: PlayerRole, x: number, z: number): PlayerState {
@@ -197,6 +208,8 @@ export function createPlayerState(half: CourtHalf, role: PlayerRole, x: number, 
     touchLockout: 0,
     lastContact: null,
     celebration: null,
+    walkBack: null,
+    isHoldingBall: false,
   };
 }
 
@@ -208,6 +221,8 @@ export function placePlayer(player: PlayerState, x: number, z: number): void {
   player.action = { kind: 'free' };
   player.touchLockout = 0;
   player.celebration = null;
+  player.walkBack = null;
+  player.isHoldingBall = false;
   player.commands.moveX = 0;
   player.commands.moveZ = 0;
   player.commands.clearQueue();
@@ -262,12 +277,14 @@ export function isThirdTouchNext(player: PlayerState, ball: BallState): boolean 
  * The ball is live, on the player's own side, and someone else touched it last: nobody plays it twice in a row,
  * and a team has three touches.
  * A block does not count as a touch, so the blocker may play the ball again.
+ * A team may not play its own serve: one that stays on its side of the net is lost.
  */
 export function canTouch(player: PlayerState, ball: BallState): boolean {
   const isOnOwnSide = ball.position.z * sideSign(player.half) > 0;
   const isLive = ball.landing === null && ball.phase !== 'guided';
   const isOwnTouch = ball.lastTouch?.by === player && ball.lastTouch.kind !== 'block';
-  return isOnOwnSide && isLive && !isOwnTouch && touchesOf(player, ball) < MAX_TOUCHES && player.touchLockout <= 0;
+  const isOwnServe = ball.lastTouch?.kind === 'serve' && ball.lastTouch.half === player.half;
+  return isOnOwnSide && isLive && !isOwnTouch && !isOwnServe && touchesOf(player, ball) < MAX_TOUCHES && player.touchLockout <= 0;
 }
 
 /** The yaw that faces straight at the net. */

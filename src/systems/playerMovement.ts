@@ -24,20 +24,34 @@ const previousVelocity = new THREE.Vector3();
  * Moves a player across the sand according to their commands. Works for either half.
  * A spike, a dive and the jump of a block move the player themselves (spike.ts, dive.ts, block.ts), so then only the limits apply.
  * A server starts behind the baseline and a dive can end outside the lines: from there a player may stay
- * or come in, but not go further out.
+ * or come in, but not go further out, unless it is to fetch the ball.
  */
 export function updatePlayerMovement(player: PlayerState, deltaSeconds: number): void {
-  const { action, position } = player;
+  const limits = limitsOf(player);
+  if (!movesItself(player)) steer(player, deltaSeconds);
+  keepInside(player, limits);
+}
+
+export function movesItself({ action }: PlayerState): boolean {
+  return action.kind === 'spike' || action.kind === 'dive' || (action.kind === 'block' && action.phase === 'jump');
+}
+
+/** How far a player may go. `nearest` and `farthest` are measured from the net. */
+export interface CourtLimits {
+  side: number;
+  nearest: number;
+  farthest: number;
+}
+
+export function limitsOf(player: PlayerState): CourtLimits {
+  const { action, position, walkBack } = player;
   const netDistance = position.z * sideSign(player.half);
   const margin = action.kind === 'dive' ? DIVE.outsideCourt : 0;
-  const limits = {
-    side: Math.max(MAX_X + margin, Math.abs(position.x)),
+  return {
+    side: Math.max(MAX_X + margin, Math.abs(position.x), walkBack ? Math.abs(walkBack.to.x) : 0),
     nearest: action.kind === 'dive' ? THREE.MathUtils.clamp(netDistance, MIN_NET_DISTANCE, DIVE.netDistance) : MIN_NET_DISTANCE,
-    farthest: Math.max(MAX_NET_DISTANCE + margin, netDistance),
+    farthest: Math.max(MAX_NET_DISTANCE + margin, netDistance, walkBack ? Math.abs(walkBack.to.z) : 0),
   };
-  const movesItself = action.kind === 'spike' || action.kind === 'dive' || (action.kind === 'block' && action.phase === 'jump');
-  if (!movesItself) steer(player, deltaSeconds);
-  keepInside(player, limits);
 }
 
 function steer(player: PlayerState, deltaSeconds: number): void {
@@ -84,7 +98,7 @@ function moveToward(current: THREE.Vector3, target: THREE.Vector3, maxChange: nu
 }
 
 /** Stops the player at the lines and the net, and cancels the speed going into them. */
-function keepInside(player: PlayerState, limits: { side: number; nearest: number; farthest: number }): void {
+export function keepInside(player: PlayerState, limits: CourtLimits): void {
   const { position, velocity } = player;
   const sign = sideSign(player.half);
 

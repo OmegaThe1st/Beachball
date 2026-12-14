@@ -1,10 +1,11 @@
+import { DIFFICULTIES, Difficulty } from '../gameplay/actionConfig';
 import { PlayerRole } from '../gameplay/playerState';
 
 /** match: just the game. practice: the same game with the debug tools, no score and no automatic next serve. */
 export type GameMode = 'match' | 'practice';
 
 interface MenuActions {
-  start(mode: GameMode, role: PlayerRole): void;
+  start(mode: GameMode, role: PlayerRole, difficulty: Difficulty): void;
   quit(): void;
 }
 
@@ -22,7 +23,9 @@ const CSS = `
 .menu button small { display:block; margin-top:2px; font-size:12px; font-weight:500; opacity:0.75; }
 .menu .primary, .menu [aria-pressed=true] { background:#ffe066; color:#101828; }
 .menu .primary:hover, .menu [aria-pressed=true]:hover { background:#ffeb99; }
-.menu-roles { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px; }
+.menu-choice { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:8px; margin:0 0 8px; padding:0; border:0; }
+.menu-choice legend { padding:0 0 6px; font-size:13px; opacity:0.8; }
+.menu-choice button { padding-inline:8px; }
 `;
 
 /**
@@ -36,8 +39,8 @@ export class Menu {
   private readonly result: HTMLElement;
   private readonly resultText: HTMLElement;
   private readonly resultDetails = document.createElement('div');
-  private readonly roleButtons: Record<PlayerRole, HTMLButtonElement>;
   private role: PlayerRole = 'setter';
+  private difficulty: Difficulty = 'medium';
   private mode: GameMode = 'match';
 
   constructor(private readonly actions: MenuActions) {
@@ -45,18 +48,13 @@ export class Menu {
     style.textContent = CSS;
     document.head.appendChild(style);
 
-    this.roleButtons = {
-      setter: button('Setter', () => this.chooseRole('setter')),
-      spiker: button('Spiker', () => this.chooseRole('spiker')),
-    };
-    const roles = document.createElement('div');
-    roles.className = 'menu-roles';
-    roles.append(this.roleButtons.setter, this.roleButtons.spiker);
+    const roles = choice('Your role', ['setter', 'spiker'], this.role, (role) => (this.role = role));
+    const difficulties = choice('Opponents', DIFFICULTIES, this.difficulty, (difficulty) => (this.difficulty = difficulty));
 
     const play = button('Play', () => this.start('match'), 'First to 11, with a CPU teammate');
     const resume = button('Resume', () => this.close());
     play.className = resume.className = 'primary';
-    this.title = card('Beachball', roles, play, button('Practice', () => this.start('practice'), 'With all the testing tools'));
+    this.title = card('Beachball', roles, difficulties, play, button('Practice', () => this.start('practice'), 'With all the testing tools'));
     this.pause = card(
       'Paused',
       resume,
@@ -70,7 +68,6 @@ export class Menu {
 
     this.element.className = 'menu';
     document.body.appendChild(this.element);
-    this.chooseRole(this.role);
     this.open(this.title);
 
     // In the capture phase, so this comes before the listeners of the game and of the debug tools.
@@ -102,15 +99,9 @@ export class Menu {
     return !this.element.hidden;
   }
 
-  private chooseRole(role: PlayerRole): void {
-    this.role = role;
-    this.roleButtons.setter.setAttribute('aria-pressed', String(role === 'setter'));
-    this.roleButtons.spiker.setAttribute('aria-pressed', String(role === 'spiker'));
-  }
-
   private start(mode: GameMode): void {
     this.mode = mode;
-    this.actions.start(mode, this.role);
+    this.actions.start(mode, this.role, this.difficulty);
     this.close();
   }
 
@@ -139,6 +130,22 @@ function button(text: string, onClick: () => void, note?: string): HTMLButtonEle
     element.append(small);
   }
   element.addEventListener('click', onClick);
+  return element;
+}
+
+/** A row of buttons of which exactly one is chosen. */
+function choice<T extends string>(label: string, options: readonly T[], initial: T, onChoose: (option: T) => void): HTMLElement {
+  const element = document.createElement('fieldset');
+  element.className = 'menu-choice';
+  const legend = document.createElement('legend');
+  legend.textContent = label;
+  const choose = (chosen: T): void => {
+    buttons.forEach((each, index) => each.setAttribute('aria-pressed', String(options[index] === chosen)));
+    onChoose(chosen);
+  };
+  const buttons = options.map((option) => button(option[0].toUpperCase() + option.slice(1), () => choose(option)));
+  choose(initial);
+  element.append(legend, ...buttons);
   return element;
 }
 

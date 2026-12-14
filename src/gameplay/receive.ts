@@ -3,11 +3,13 @@ import { stepBall } from '../physics/ballPhysics';
 import { BallState, Point3, launchBall } from '../physics/ballState';
 import { NET_HEIGHT, NET_THICKNESS } from '../world/constants';
 import { DIVE, FREE_BALL, RECEIVE, TOUCH_LOCKOUT_SECONDS } from './actionConfig';
-import { findClosestApproach } from './ballPrediction';
+import { findClosestApproach, secondsToFallTo } from './ballPrediction';
 import { flightSeconds, secondsToClear, velocityToArrive } from './launchSolver';
 import { ContactEvent, ContactVerdict, PlayerState, canTouch, forwardOf, isThirdTouchNext, recordTouch, sideSign } from './playerState';
 
 const { lerp, clamp } = THREE.MathUtils;
+
+const ABOVE_SAND = 0.02; // meters
 
 /** How well the ball came onto the platform, with the scores from 0 to 1. */
 interface PlatformTouch {
@@ -38,15 +40,18 @@ export function updateReceive(player: PlayerState, ball: BallState, deltaSeconds
   if (action.kind !== 'receive') return null;
 
   if (canTouch(player, ball)) {
+    // A ball dropping in front of the player is met just above the sand at the latest.
+    const untilSand = Math.max(secondsToFallTo(ball, ball.radius + ABOVE_SAND) ?? 0, 0);
     const approach = findClosestApproach(
       ball,
       platformPoint(player),
       player.velocity,
       RECEIVE.timing.tooLate,
-      RECEIVE.timing.tooEarly,
+      Math.min(RECEIVE.timing.tooEarly, untilSand),
     );
-    const canReach = approach.offset.length() <= RECEIVE.maxReach;
-    if (canReach) action.reach.copy(approach.offset); // the arms start going to the ball
+    const canReach = reachNeeded(approach.offset, RECEIVE) <= RECEIVE.maxReach;
+    // The arms start going to the ball, even if it is a little too far.
+    if (approach.offset.length() <= RECEIVE.triesWithin) action.reach.copy(approach.offset);
 
     const lead = action.elapsed + approach.time;
     const arrivesThisFrame = approach.time <= deltaSeconds;
@@ -86,7 +91,7 @@ export function playOffPlatform(
   lead: number,
   rating: PassRating,
 ): ContactEvent {
-  const positioning = ratePositioning(offset.length(), rating);
+  const positioning = ratePositioning(reachNeeded(offset, rating), rating);
   const timing = rateTiming(lead, rating);
   const quality = positioning * timing * rating.bestQuality;
   const touch: PlatformTouch = { offset, positioning, timing, quality, isEarly: isEarly(lead, rating) };
@@ -156,6 +161,11 @@ function aimFreeBall(player: PlayerState, ball: BallState, { offset, positioning
     secondsToClear(from, to, NET_HEIGHT + ball.radius + netClearance, ball.radius + NET_THICKNESS / 2),
   );
   return velocityToArrive(from, to, seconds);
+}
+
+/** How far off the ball is. Upward is harder than sideways. */
+function reachNeeded({ x, y, z }: THREE.Vector3, { upwardCost }: PassRating): number {
+  return Math.hypot(x, y > 0 ? y * upwardCost : y, z);
 }
 
 function ratePositioning(distance: number, { perfectRadius, maxReach, qualityAtMaxReach }: PassRating): number {

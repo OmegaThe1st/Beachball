@@ -30,6 +30,12 @@ export const PLAYER_ACCELERATION = 32;    // units/s^2 speeding up (rest -> full
 export const PLAYER_TURN_ACCELERATION = 48; // units/s^2 in a full reversal; gentler turns blend toward the line above
 export const PLAYER_DECELERATION = 26;    // units/s^2 with no input (full speed -> stop in ~0.19 s, a ~0.5 m slide)
 
+// Teammates give way to each other (see systems/playerSeparation.ts).
+export const PLAYER_SEPARATION = 0.8;          // closer than this, they push each other apart. Below CELEBRATION.highFive.standApart
+export const PLAYER_SEPARATION_RATE = 20;      // per second: the share of the overlap that is undone
+export const PLAYER_SEPARATION_MAX_SPEED = 3;  // units/s, for each of the two
+export const PLAYER_SEPARATION_SIDESTEP = 0.5; // how much of the push goes sideways, so two head-on runners slip past
+
 // Facing (see systems/playerFacing.ts).
 export const PLAYER_FACING_RESPONSE = 14;       // per second; higher turns faster (14 = about 90% of a turn in 0.16 s)
 export const PLAYER_RUN_TURN_DEG = 50;          // how far a full-speed sideways run opens the body into the run

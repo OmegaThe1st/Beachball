@@ -1,5 +1,6 @@
 import { isBlockTime } from '../gameplay/block';
 import { steerCelebration } from '../gameplay/celebration';
+import { steerWalkBack } from '../gameplay/walkBack';
 import { ActionCommand } from '../gameplay/commands';
 import { PlayerRole, PlayerState, dutyOf } from '../gameplay/playerState';
 import { BallState } from '../physics/ballState';
@@ -16,6 +17,9 @@ const KEY_BINDINGS: Record<PlayerRole, Record<string, ActionCommand>> = {
 
 /** With the ball in hand, the role does not matter. */
 const SERVE_BINDINGS: Record<string, ActionCommand> = { KeyJ: 'serve' };
+
+/** After a point, while nobody can play the ball. */
+const PAUSE_BINDINGS: Record<string, ActionCommand> = { Space: 'skip' };
 
 /** While the other team has the ball, for either role. Held to load the jump, let go to take off. */
 const BLOCK_KEY = 'KeyJ';
@@ -37,8 +41,10 @@ export class HumanController {
     const held = (code: string): number => (input.isPressed(code) ? 1 : 0);
     commands.moveX = held('KeyD') - held('KeyA');
     commands.moveZ = held('KeyS') - held('KeyW');
-    // Between rallies the player joins the celebration, unless a key says to go somewhere else.
-    if (player.celebration && commands.moveX === 0 && commands.moveZ === 0) steerCelebration(player);
+    // Between rallies the player joins the celebration and walks back, unless a key says to go somewhere else.
+    const isSteering = commands.moveX !== 0 || commands.moveZ !== 0;
+    if (player.celebration && !isSteering) steerCelebration(player);
+    if (player.walkBack) steerWalkBack(player, isSteering);
 
     commands.isHoldingBlock = input.isPressed(BLOCK_KEY);
 
@@ -52,6 +58,8 @@ export class HumanController {
   /** What each key does right now. */
   bindings(): Record<string, ActionCommand> {
     const { player, ball } = this;
+    if (player.celebration?.isFinal) return {};
+    if (player.celebration || player.walkBack) return PAUSE_BINDINGS;
     if (player.action.kind === 'serve') return SERVE_BINDINGS;
     if (isBlockTime(player, ball)) return DEFENSE_BINDINGS;
     return KEY_BINDINGS[dutyOf(player, ball)];

@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { BLOCK, CPU, DIVE, RECEIVE, SERVE, SET, SET_POSITIONS, SET_TEMPOS, SPIKE, SetPosition, SetTempo } from '../gameplay/actionConfig';
+import { BLOCK, CPU, CPU_SKILL, CpuSkill, DIVE, RECEIVE, SERVE, SET, SET_POSITIONS, SET_TEMPOS, SPIKE, SetPosition, SetTempo } from '../gameplay/actionConfig';
 import { predictLanding, secondsToFallTo } from '../gameplay/ballPrediction';
 import { isBlockTime } from '../gameplay/block';
 import { steerCelebration } from '../gameplay/celebration';
+import { steerWalkBack } from '../gameplay/walkBack';
 import { divePlatformAt } from '../gameplay/dive';
 import { homeOf } from '../gameplay/match';
 import { PlayerState, ServeAction, SetChoice, SpikeAction, canTouch, isThirdTouchNext, sideSign } from '../gameplay/playerState';
@@ -29,6 +30,7 @@ import { GRAVITY, HALF_LENGTH, HALF_WIDTH, PLAYER_ACCELERATION, PLAYER_MAX_SPEED
  * and how it reads the other team's set.
  */
 export class CpuController {
+  skill: CpuSkill = CPU_SKILL.medium;
   /** What to set, or null to pick something new for every pass. */
   setPosition: SetPosition | null = null;
   setTempo: SetTempo | null = null;
@@ -76,6 +78,10 @@ export class CpuController {
       steerCelebration(player);
       return;
     }
+    if (player.walkBack) {
+      steerWalkBack(player, false);
+      return;
+    }
     let spot: THREE.Vector3 | null = null;
     if (ball.landing === null) {
       // A ball off the own block is received like any other: the block did not count as a touch.
@@ -104,7 +110,7 @@ export class CpuController {
     }
     if (action.phase !== 'toss' || action.swing !== null) return;
     const { perfectFrom, perfectTo } = SERVE.timing;
-    const lead = (perfectFrom + perfectTo) / 2 + CPU.serve.error * this.serveError;
+    const lead = (perfectFrom + perfectTo) / 2 + this.skill.serveError * this.serveError;
     const time = secondsToFallTo(ball, SERVE.contact.height);
     if (time === null || time > lead) return;
     player.commands.press('serve');
@@ -125,7 +131,7 @@ export class CpuController {
 
   private isStillReacting(): boolean {
     const kind = this.ball.lastTouch?.kind;
-    return (kind === 'spike' || kind === 'block') && this.sinceTouch < CPU.reactionSeconds[kind];
+    return (kind === 'spike' || kind === 'block') && this.sinceTouch < this.skill.reactionSeconds[kind];
   }
 
   /** Waits at the net during the other team's pass, then lines up with one of the shots and jumps with the spiker. */
@@ -136,7 +142,8 @@ export class CpuController {
     if (touch.kind === 'receive' ? touch.number !== 1 : touch.kind !== 'set') return null;
 
     if (this.blocking === null || (touch.kind === 'receive' && this.blocking.pass !== touch)) {
-      const { chance, lineUpError, hold, jumpError } = CPU.block;
+      const { hold } = CPU.block;
+      const { chance, lineUpError, jumpError } = this.skill.block;
       this.blocking = {
         pass: touch,
         isOn: Math.random() < chance,
@@ -190,7 +197,7 @@ export class CpuController {
     if (touch === null || x === null) return null;
 
     if (this.defense?.set !== touch) {
-      const { readError } = CPU.defense;
+      const { readError } = this.skill;
       this.defense = {
         set: touch,
         guess: Math.random(),
@@ -266,7 +273,7 @@ export class CpuController {
     const { player, ball } = this;
     const time = secondsToFallTo(ball, DIVE.platform.full.height);
     if (player.action.kind !== 'free' && player.action.kind !== 'set') return null;
-    if (time === null || time <= 0 || time > CPU.dive.lead + CPU.dive.error * this.diveError) return null;
+    if (time === null || time <= 0 || time > CPU.dive.lead + this.skill.diveError * this.diveError) return null;
 
     const target = ball.position.clone().addScaledVector(ball.velocity, time).setY(0);
     const way = target.clone().sub(player.position).setY(0);
@@ -293,7 +300,7 @@ export class CpuController {
 
   private bumpOnTime(spot: THREE.Vector3, time: number): void {
     const { player } = this;
-    const lead = CPU.receiveLead.aim + CPU.receiveLead.error * this.receiveError;
+    const lead = CPU.receiveLead + this.skill.receiveError * this.receiveError;
     const isClose = player.position.distanceTo(spot) <= RECEIVE.maxReach;
     if (player.action.kind !== 'free' || !isClose || time > lead) return;
     player.commands.press('receive');
@@ -364,7 +371,7 @@ export class CpuController {
     if (action.swing !== null) player.commands.moveX = this.aim; // held until the hand meets the ball
     if (action.swing !== null || secondsSinceTakeoff(action) < 0 || ball.lastTouch?.kind !== 'set') return;
     const { perfectFrom, perfectTo } = SPIKE.timing[action.tempo];
-    const lead = (perfectFrom + perfectTo) / 2 + CPU.swingError * this.swingError;
+    const lead = (perfectFrom + perfectTo) / 2 + this.skill.swingError * this.swingError;
     if (predictBallPassing(player, action, ball).arrival > lead) return;
     player.commands.press('spike');
     this.aim = pick(usefulAims(ball.position.x));
