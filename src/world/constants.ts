@@ -80,8 +80,10 @@ export const MAX_SUBSTEPS_PER_FRAME = 32;
 export const COLORS = {
   sky: 0x87ceeb,
   sand: 0xe8d29a,
-  wetSand: 0xb99a66,
-  sea: 0x2f9fc4,
+  wetSand: 0xc9ab74,
+  shallow: 0x7fd3cd, // the sea, from the shore outward
+  sea: 0x3fb0c6,
+  deepSea: 0x2688b0,
   line: 0xffffff,
   net: 0xf5f5f5,
   netTape: 0xffffff,

@@ -14,42 +14,18 @@ import {
   SPIKE_LINE_DISTANCE,
 } from './constants';
 
-const SHORE_Z = -13;        // where the sand meets the water, behind the far baseline
-const BEACH_EXTENT = 60;    // far enough that the camera never sees an edge
 const NET_MESH_SIZE = 0.12; // meters between the net's cords
 
-/** Builds the beach, boundary lines, center line, spike lines, net, and posts as one group. */
+/** Builds the boundary lines, center line, spike lines, net, and posts as one group. */
 export function createCourt(): THREE.Group {
   const court = new THREE.Group();
   court.name = 'court';
 
-  for (const ground of createBeach()) court.add(ground);
   for (const line of createLines()) court.add(line);
   court.add(createNet());
   for (const post of createPosts()) court.add(post);
 
   return court;
-}
-
-/** Sand all around the court, with the sea behind the far side as a plain backdrop for high balls. */
-function createBeach(): THREE.Mesh[] {
-  const makeStrip = (color: number, fromZ: number, toZ: number): THREE.Mesh => {
-    const strip = new THREE.Mesh(
-      new THREE.PlaneGeometry(BEACH_EXTENT * 2, toZ - fromZ),
-      new THREE.MeshStandardMaterial({ color }),
-    );
-    // PlaneGeometry faces +Z by default; rotate -90 degrees around X so it lies flat (faces +Y).
-    strip.rotation.x = -Math.PI / 2;
-    strip.position.z = (fromZ + toZ) / 2;
-    strip.receiveShadow = true;
-    return strip;
-  };
-
-  return [
-    makeStrip(COLORS.sand, SHORE_Z, BEACH_EXTENT),
-    makeStrip(COLORS.wetSand, SHORE_Z - 0.8, SHORE_Z),
-    makeStrip(COLORS.sea, -BEACH_EXTENT, SHORE_Z - 0.8),
-  ];
 }
 
 /** See-through net cords: one square of the mesh, repeated across the net. */

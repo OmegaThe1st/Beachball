@@ -69,6 +69,8 @@ There is no test runner or linter. Behavior is checked by playing with the debug
 
 **Camera.** `core/gameCamera.ts` keeps a fixed angle and only slides and backs off, just enough to fit its list of must-see points (player, far baseline, the top of the ball's flight). To keep something new in view, add a point rather than moving the camera by hand. `core/camera.ts` is the old flat camera, kept only for the debug comparison.
 
+**Scenery** (`world/scenery.ts`, with `sea.ts`, `crowd.ts` and the `shapes.ts` helpers) is only to look at: nothing collides with it. `court.ts` stays plain. Still objects are merged into one mesh and the crowd is instanced, to keep draw calls low. The camera never sees the horizon, and near the far baseline only the lowest 2 m or so are on screen, so keep things there low. Use soft colors, so the players and the ball stand out. The crowd cheers while `match.lastPoint` is set.
+
 **Ball state vs. mesh.** `BallState` is pure data owned by physics; the mesh only copies it. Gameplay changes the ball through `launchBall` (new velocity and spin, keeps the landing and net records) or `resetBall` (fresh start, clears them). `stepBall` substeps each frame so fast balls can't tunnel through the net, and skips settled balls.
 
 **Physics is drag-free.** Gravity is the only force in `computeAcceleration`; spin is visual only. Keep it that way: tune individual actions, not global physics. `GRAVITY` is 14 by design decision. The debug presets in `ballDebug.ts` are tuned for it and for `BALL_RADIUS` (the net graze is the most sensitive).

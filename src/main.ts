@@ -3,6 +3,7 @@ import { GameCamera } from './core/gameCamera';
 import { GameClock } from './core/gameClock';
 import { startGameLoop } from './core/gameLoop';
 import { createCourt } from './world/court';
+import { Scenery } from './world/scenery';
 import { PlayerVisual } from './entities/player';
 import { KeyboardInput } from './input/keyboard';
 import { HumanController } from './input/humanController';
@@ -42,7 +43,8 @@ const { scene, renderer } = createScene(container);
 const gameCamera = new GameCamera(container.clientWidth / container.clientHeight);
 const clock = new GameClock();
 
-scene.add(createCourt());
+const scenery = new Scenery();
+scene.add(createCourt(), scenery.object);
 
 // Players: the state (the "passport") is what the game uses, the visual (the "photo") only draws it.
 const { setter: setterHome, spiker: spikerHome } = CPU.home;
@@ -184,6 +186,7 @@ startGameLoop(
     choiceLabel.update(human, ballState, gameCamera.camera);
     setChoicePanel.update(human, deltaSeconds);
     scoreboard.update(match);
+    scenery.update(deltaSeconds, mode === 'match' && match.lastPoint !== null, ballState.position);
     keyHints.update(ballState);
 
     for (const { state } of players) state.commands.endFrame(deltaSeconds);

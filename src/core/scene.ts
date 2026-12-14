@@ -18,21 +18,22 @@ export function createScene(container: HTMLElement): SceneContext {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   container.appendChild(renderer.domElement);
 
-  // Ambient light: soft light from everywhere so shadowed areas are not pitch black.
-  scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+  // Light from everywhere, so shadowed areas are not pitch black: bluish from the sky, warm from the sand.
+  scene.add(new THREE.HemisphereLight(0xe3f3ff, 0xe6c890, 1.5));
 
   // Directional light: acts like the sun, and is the only light that casts shadows.
-  const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+  const sun = new THREE.DirectionalLight(0xfff0d8, 2.1);
   sun.position.set(6, 14, 4);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  // The shadow camera must cover the whole court, otherwise shadows get cut off.
-  sun.shadow.camera.left = -12;
-  sun.shadow.camera.right = 12;
-  sun.shadow.camera.top = 12;
-  sun.shadow.camera.bottom = -12;
+  sun.shadow.mapSize.set(3072, 3072);
+  // The shadow camera must cover the court and what stands around it, otherwise shadows get cut off.
+  sun.shadow.camera.left = -17;
+  sun.shadow.camera.right = 17;
+  sun.shadow.camera.top = 14;
+  sun.shadow.camera.bottom = -14;
   sun.shadow.camera.near = 1;
   sun.shadow.camera.far = 40;
+  sun.shadow.normalBias = 0.03; // keeps lit surfaces from shading themselves in stripes
   scene.add(sun);
 
   return { scene, renderer };
