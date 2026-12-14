@@ -22,6 +22,7 @@ import { ChoiceLabel } from './ui/choiceLabel';
 import { ContactPopup } from './ui/contactPopup';
 import { KeyHints } from './ui/keyHints';
 import { GameMode, Menu } from './ui/menu';
+import { createMatchSummary } from './ui/matchSummary';
 import { Scoreboard, TEAMS } from './ui/scoreboard';
 import { SetChoicePanel } from './ui/setChoicePanel';
 import { createBallState } from './physics/ballState';
@@ -150,7 +151,10 @@ startGameLoop(
     // and the visuals copy the result.
     if (mode === 'match') match.update(deltaSeconds); // in practice the debug keys bring the next ball
     if (mode === 'match' && match.isOver && match.winner && !menu.isOpen) {
-      menu.showResult(`${TEAMS[match.winner].name} wins ${match.score.human} - ${match.score.ai}`);
+      menu.showResult(
+        `${TEAMS[match.winner].name} wins ${match.score.human} - ${match.score.ai}`,
+        createMatchSummary(match.stats, human, [human, teammate], [opponent, opponentSetter]),
+      );
     }
     if (mode !== null) {
       humanController.update();

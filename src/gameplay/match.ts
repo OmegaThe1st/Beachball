@@ -1,5 +1,6 @@
-import { BallState, CourtHalf } from '../physics/ballState';
+import { BallState, BallTouch, CourtHalf } from '../physics/ballState';
 import { CPU, MATCH } from './actionConfig';
+import { MatchStats } from './matchStats';
 import { PlayerState, placePlayer, sideSign } from './playerState';
 import { startServe } from './serve';
 
@@ -27,9 +28,11 @@ export class Match {
   /** The last point while its result is being shown, or null during a rally. */
   lastPoint: Point | null = null;
   serving: CourtHalf = 'human';
+  stats = new MatchStats();
 
   private readonly serverIndex: Record<CourtHalf, number> = { human: 0, ai: 0 };
   private sincePoint = 0;
+  private touches: BallTouch[] = []; // of this rally, in order
 
   constructor(
     private readonly teams: Record<CourtHalf, Team>,
@@ -40,6 +43,7 @@ export class Match {
   restart(): void {
     this.score.human = 0;
     this.score.ai = 0;
+    this.stats = new MatchStats();
     this.serving = 'human';
     this.serverIndex.human = 0;
     this.serverIndex.ai = 1; // moves on to the first player when red wins the serve
@@ -65,8 +69,13 @@ export class Match {
 
   update(deltaSeconds: number): void {
     if (this.lastPoint === null) {
+      const { lastTouch } = this.ball;
+      if (lastTouch && lastTouch !== this.touches[this.touches.length - 1]) this.touches.push(lastTouch);
       this.lastPoint = judgeRally(this.ball);
-      if (this.lastPoint) this.award(this.lastPoint.winner);
+      if (this.lastPoint) {
+        this.stats.recordRally(this.touches, this.lastPoint.winner);
+        this.award(this.lastPoint.winner);
+      }
       return;
     }
     this.sincePoint += deltaSeconds;
@@ -83,6 +92,7 @@ export class Match {
   private startRally(): void {
     this.lastPoint = null;
     this.sincePoint = 0;
+    this.touches = [];
     for (const player of [...this.teams.human, ...this.teams.ai]) {
       const { x, z } = homeOf(player);
       placePlayer(player, x, z);

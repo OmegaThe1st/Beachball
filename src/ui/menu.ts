@@ -35,6 +35,7 @@ export class Menu {
   private readonly pause: HTMLElement;
   private readonly result: HTMLElement;
   private readonly resultText: HTMLElement;
+  private readonly resultDetails = document.createElement('div');
   private readonly roleButtons: Record<PlayerRole, HTMLButtonElement>;
   private role: PlayerRole = 'setter';
   private mode: GameMode = 'match';
@@ -64,7 +65,7 @@ export class Menu {
     );
     const again = button('Play again', () => this.start(this.mode));
     again.className = 'primary';
-    this.result = card('', again, button('Main menu', () => this.quit()));
+    this.result = card('', this.resultDetails, again, button('Main menu', () => this.quit()));
     this.resultText = this.result.firstElementChild as HTMLElement;
 
     this.element.className = 'menu';
@@ -86,9 +87,10 @@ export class Menu {
     );
   }
 
-  /** The end of a match. `text` says who won. */
-  showResult(text: string): void {
+  /** The end of a match. `text` says who won, `details` is shown below it. */
+  showResult(text: string, details: HTMLElement): void {
     this.resultText.textContent = text;
+    this.resultDetails.replaceChildren(details);
     this.open(this.result);
   }
 
