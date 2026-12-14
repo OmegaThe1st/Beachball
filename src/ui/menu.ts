@@ -26,6 +26,9 @@ const CSS = `
 .menu-choice { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:8px; margin:0 0 8px; padding:0; border:0; }
 .menu-choice legend { padding:0 0 6px; font-size:13px; opacity:0.8; }
 .menu-choice button { padding-inline:8px; }
+.menu-sound { display:flex; align-items:center; gap:14px; margin-top:4px; }
+.menu-sound button { flex:none; width:104px; padding:9px 0; font-size:13px; }
+.menu-sound input { flex:1; min-width:0; accent-color:#ffe066; }
 `;
 
 /**
@@ -43,7 +46,11 @@ export class Menu {
   private difficulty: Difficulty = 'medium';
   private mode: GameMode = 'match';
 
-  constructor(private readonly actions: MenuActions) {
+  /** @param soundControl shown at the bottom of every screen */
+  constructor(
+    private readonly actions: MenuActions,
+    private readonly soundControl: HTMLElement,
+  ) {
     const style = document.createElement('style');
     style.textContent = CSS;
     document.head.appendChild(style);
@@ -111,6 +118,7 @@ export class Menu {
   }
 
   private open(screen: HTMLElement): void {
+    screen.append(this.soundControl); // there is only one, so it moves along
     this.element.replaceChildren(screen);
     this.element.hidden = false;
     screen.querySelector<HTMLElement>('.primary')?.focus(); // so Enter is enough

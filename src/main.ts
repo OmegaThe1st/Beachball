@@ -17,6 +17,7 @@ import { updatePlayerMovement } from './systems/playerMovement';
 import { updatePlayerFacing } from './systems/playerFacing';
 import { separateTeammates } from './systems/playerSeparation';
 import { BallVisual } from './entities/ball';
+import { GameSounds } from './audio/gameSounds';
 import { AttackGuide } from './effects/attackGuide';
 import { ContactEffects } from './effects/contactEffects';
 import { LandingMarker } from './effects/landingMarker';
@@ -27,6 +28,7 @@ import { GameMode, Menu } from './ui/menu';
 import { createMatchSummary } from './ui/matchSummary';
 import { Scoreboard, TEAMS } from './ui/scoreboard';
 import { SetChoicePanel } from './ui/setChoicePanel';
+import { createSoundControl } from './ui/soundControl';
 import { createBallState } from './physics/ballState';
 import { stepBall } from './physics/ballPhysics';
 import { setDebugActive } from './debug/debugMode';
@@ -77,11 +79,13 @@ const contactPopup = new ContactPopup(container);
 const choiceLabel = new ChoiceLabel(container);
 const setChoicePanel = new SetChoicePanel();
 const scoreboard = new Scoreboard();
+const sounds = new GameSounds();
 scene.add(ballVisual.object, landingMarker.object, attackGuide.object, contactEffects.object);
 
-/** Everything the player sees and feels when the ball is hit. Cleaner contacts hit harder; a set is soft. */
+/** Everything the player sees, hears and feels when the ball is hit. Cleaner contacts hit harder; a set is soft. */
 function showContact(player: PlayerState, contact: ContactEvent): void {
   contactPopup.show(contact);
+  sounds.contact(contact);
   if (contact.kind === 'set') {
     ballVisual.squash(ballState.velocity, 0.12);
     return;
@@ -126,7 +130,7 @@ const menu = new Menu({
     switchMode(newMode);
   },
   quit: () => switchMode(null),
-});
+}, createSoundControl(sounds));
 
 function switchMode(newMode: GameMode | null): void {
   mode = newMode;
@@ -148,6 +152,7 @@ window.addEventListener('resize', () => {
 // Loop
 startGameLoop(
   (realDeltaSeconds) => {
+    sounds.setPaused(menu.isPaused);
     if (menu.isPaused) return;
     const deltaSeconds = clock.tick(realDeltaSeconds); // game time: everything below uses this
 
@@ -172,7 +177,10 @@ startGameLoop(
       if (contact) showContact(state, contact);
       if (contact && ['spike', 'serve', 'block'].includes(contact.kind)) isHit = true;
       updatePlayerMovement(state, deltaSeconds);
-      if (isLandingDive(state, deltaSeconds)) contactEffects.kickSand(state.position, 1);
+      if (isLandingDive(state, deltaSeconds)) {
+        contactEffects.kickSand(state.position, 1);
+        sounds.diveLanding(state);
+      }
       updatePlayerFacing(state, ballState, deltaSeconds);
     }
     separateTeammates(human, teammate, deltaSeconds);
@@ -180,7 +188,11 @@ startGameLoop(
     // A spiked, blocked or served ball leaves on the next frame, so the hit pause shows it on the hand and not already far away.
     if (!isHit) stepBall(ballState, deltaSeconds);
 
-    for (const { state, visual } of players) visual.update(state, ballState.position, deltaSeconds);
+    for (const { state, visual } of players) {
+      visual.update(state, ballState.position, deltaSeconds);
+      sounds.updatePlayer(state, visual.feetLanded);
+    }
+    sounds.updateBall(ballState);
     ballVisual.update(ballState, deltaSeconds);
     landingMarker.update(ballState, human, deltaSeconds);
     gameCamera.update(human, ballState, deltaSeconds);
@@ -191,8 +203,10 @@ startGameLoop(
     setChoicePanel.update(human, deltaSeconds);
     scoreboard.update(match);
     // The crowd cheers after a point, and again while a set point is about to be served.
-    const isCrowdUp = match.isCelebrating || (match.setPoint !== null && match.isWaiting);
-    scenery.update(deltaSeconds, mode === 'match' && isCrowdUp, ballState.position);
+    const isExpectant = match.setPoint !== null && match.isWaiting;
+    const crowdMood = mode !== 'match' ? 'quiet' : match.isCelebrating ? 'cheering' : isExpectant ? 'expectant' : 'quiet';
+    scenery.update(deltaSeconds, crowdMood !== 'quiet', ballState.position);
+    sounds.updateMatch(mode === 'match' ? match : null, crowdMood);
     keyHints.update(ballState);
 
     for (const { state } of players) state.commands.endFrame(deltaSeconds);
