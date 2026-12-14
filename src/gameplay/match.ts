@@ -1,5 +1,6 @@
 import { BallState, BallTouch, CourtHalf } from '../physics/ballState';
 import { CPU, MATCH } from './actionConfig';
+import { startCelebrations, updateCelebrations } from './celebration';
 import { MatchStats } from './matchStats';
 import { PlayerState, placePlayer, sideSign } from './playerState';
 import { startServe } from './serve';
@@ -64,7 +65,7 @@ export class Match {
 
   /** The set is won and its last point has been shown. */
   get isOver(): boolean {
-    return this.winner !== null && this.sincePoint >= MATCH.pauseSeconds;
+    return this.winner !== null && this.sincePoint >= MATCH.finalPauseSeconds;
   }
 
   update(deltaSeconds: number): void {
@@ -75,10 +76,13 @@ export class Match {
       if (this.lastPoint) {
         this.stats.recordRally(this.touches, this.lastPoint.winner);
         this.award(this.lastPoint.winner);
+        this.celebrate(this.lastPoint.winner);
       }
       return;
     }
     this.sincePoint += deltaSeconds;
+    updateCelebrations(this.teams.human, deltaSeconds);
+    updateCelebrations(this.teams.ai, deltaSeconds);
     if (this.sincePoint >= MATCH.pauseSeconds && this.winner === null) this.startRally();
   }
 
@@ -87,6 +91,11 @@ export class Match {
     if (winner === this.serving) return;
     this.serving = winner;
     this.serverIndex[winner] = 1 - this.serverIndex[winner];
+  }
+
+  private celebrate(winner: CourtHalf): void {
+    const loser = winner === 'human' ? 'ai' : 'human';
+    startCelebrations(this.teams[winner], this.teams[loser], this.ball.lastTouch?.by ?? null, this.winner !== null);
   }
 
   private startRally(): void {

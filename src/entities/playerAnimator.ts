@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ContactEvent, PlayerState, forwardOf, sideSign, wrapAngle, yawToNet, yawToward } from '../gameplay/playerState';
+import { Celebration, ContactEvent, PlayerState, forwardOf, sideSign, wrapAngle, yawToNet, yawToward } from '../gameplay/playerState';
 import {
   PLAYER_BRAKE_LEAN_PER_ACCELERATION,
   PLAYER_DECELERATION,
@@ -10,7 +10,7 @@ import {
   PLAYER_MAX_LEAN,
   PLAYER_MAX_SPEED,
 } from '../world/constants';
-import { SERVE as SERVE_ACTION } from '../gameplay/actionConfig';
+import { CELEBRATION, SERVE as SERVE_ACTION } from '../gameplay/actionConfig';
 import { divePlatformAt } from '../gameplay/dive';
 import { AIR_SECONDS, secondsSinceTakeoff } from '../gameplay/spike';
 import { airSeconds, loadPower } from '../gameplay/block';
@@ -171,6 +171,19 @@ const DIVE_HAND_SIDE = 0.04;      // half the gap between the hands in the platf
 const DIVE_HAND_UNDER_BALL = 0.1; // ...which meets the ball from below
 const DIVE_REACH_RATE = 26;       // per second
 
+// Celebrating. Hands are measured like READY's, with positive x = outward. Each pose moves on its own rhythm.
+const CHEER = {
+  inRate: 11,    // per second, once the player stands still
+  poseRate: 20,  // per second: how closely the body follows the rhythm
+  fist: { seconds: 0.62, up: { x: 0.27, y: 0.46, z: -0.2 }, down: { x: 0.27, y: -0.2, z: -0.2 }, drop: 0.14, tilt: 0.2 },
+  armsUp: { seconds: 0.52, hand: { x: 0.24, y: 0.5, z: -0.06 }, hop: 0.2, hopFinal: 0.3, landingDrop: 0.16, toeDown: 0.7 },
+  raised: { x: 0.28, y: 0.32, z: -0.04 }, // the hand before the high five
+  restHand: { x: 0.24, y: -0.36, z: -0.16 },
+  headInHands: { hand: { x: 0.12, y: 0.33, z: -0.08 }, drop: 0.07, tilt: 0.26 },
+  handsOnKnees: { ahead: 0.27, side: 0.17, height: 0.56, hipsBack: 0.1, drop: 0.2, tilt: 0.8 },
+  lookDown: -0.65, // radians
+};
+
 const BRAKE_DROP = 0.09;      // the hips sink this much at the hardest stop
 const BLEND_RATE = 13;        // per second: how fast the body moves between standing, running and braking
 const SWING_RATE = 32;        // per second: arms and hips follow the legs this closely, without snapping when a stride restarts
@@ -194,6 +207,7 @@ const ballInHands = new THREE.Vector3();
 const ballAtHit = new THREE.Vector3();
 const turn = new THREE.Quaternion();
 const diveRotation = new THREE.Quaternion();
+const cheerRotation = new THREE.Quaternion();
 const divePlace = new THREE.Vector3();
 
 /**
@@ -236,6 +250,8 @@ export class PlayerAnimator {
   private diveAmount = 0;    // 0 = not diving, 1 = the poses in DIVE_KEYS
   private diveTime = 0;      // seconds since it began; keeps running while the player stands up
   private readonly diveReach = new THREE.Vector3(); // where the platform goes to meet the ball, from its usual place
+  private cheerAmount = 0;   // 0 = not celebrating, 1 = the poses in CHEER
+  private readonly cheer = { drop: 0, tilt: 0, hop: 0, hipsBack: 0, elbowsUp: 0, hands: [new THREE.Vector3(), new THREE.Vector3()] };
   private seenContact: ContactEvent | null = null;
   private breathTime = 0;
   private headYaw = 0;     // relative to the body's facing
@@ -367,6 +383,7 @@ export class PlayerAnimator {
     tilt.addScaledVector(setReach, SET.leanPerReach * set);
     setTiltedYaw(pose.chestRotation, tilt, yaw + RUN.chestTwist * runTwist + spikeTwist);
 
+    this.updateCheer(state, leadFoot, deltaSeconds);
     this.layDown(yaw, leadFoot);
 
     // Hands: each swings against the foot on its own side. When receiving, both go to the platform;
@@ -410,8 +427,9 @@ export class PlayerAnimator {
         }
       }
       pose.hands[index].lerp(platform, spike);
+      pose.hands[index].lerp(this.cheer.hands[index], this.cheerAmount);
       if (this.diveAmount > 0) pose.hands[index].lerp(this.diveHand(side, yaw), this.diveAmount);
-      pose.elbowsUp[index] = isHitting ? spikePose('elbowUp') * spike : 0;
+      pose.elbowsUp[index] = Math.max(isHitting ? spikePose('elbowUp') * spike : 0, this.cheer.elbowsUp * this.cheerAmount);
     }
 
     this.updateHead(state, lookAt, deltaSeconds);
@@ -533,6 +551,56 @@ export class PlayerAnimator {
     this.blockShift += ((isUp ? toBall * nearness : 0) - this.blockShift) * share(BLOCK.shiftRate);
   }
 
+  /** Poses the body for a reaction to a point. Hops only lift the drawing; the player stays on the sand. */
+  private updateCheer(state: PlayerState, leadFoot: number, deltaSeconds: number): void {
+    const { pose, cheer } = this;
+    const { celebration, action, yaw } = state;
+    if (celebration === null) {
+      this.cheerAmount = 0; // it ends with everyone being placed for the serve, so there is nothing to fade
+      return;
+    }
+    const isRunningToSlap = celebration.kind === 'highFive' && celebration.slap === null;
+    const isOn = celebration.elapsed > 0 && action.kind === 'free' && !this.footwork.isRunning && !isRunningToSlap;
+    const share = (rate: number): number => 1 - Math.exp(-rate * deltaSeconds);
+    const follow = this.cheerAmount < 0.02 ? 1 : share(CHEER.poseRate); // nothing to blend from yet
+    this.cheerAmount += ((isOn ? 1 : 0) - this.cheerAmount) * share(CHEER.inRate);
+
+    const wanted = cheerPose(celebration);
+    cheer.drop += (wanted.drop - cheer.drop) * follow;
+    cheer.tilt += (wanted.tilt - cheer.tilt) * follow;
+    cheer.hop += (wanted.hop - cheer.hop) * follow;
+    cheer.hipsBack += (wanted.hipsBack - cheer.hipsBack) * follow;
+    cheer.elbowsUp += (wanted.elbowsUp - cheer.elbowsUp) * follow;
+
+    const amount = this.cheerAmount;
+    const forward = forwardOf(yaw);
+    const hop = cheer.hop * amount;
+    pose.pelvis.y = THREE.MathUtils.lerp(pose.pelvis.y, STANDING_PELVIS_HEIGHT - cheer.drop, amount) + hop;
+    pose.pelvis.x -= forward.x * cheer.hipsBack * amount;
+    pose.pelvis.z -= forward.z * cheer.hipsBack * amount;
+    for (const foot of pose.feet) {
+      foot.ankle.y += hop;
+      foot.toeDown += CHEER.armsUp.toeDown * Math.min(hop / CHEER.armsUp.hop, 1);
+    }
+    setTiltedYaw(cheerRotation, tilt.set(forward.x, 0, forward.z).multiplyScalar(cheer.tilt).add(this.lean), yaw);
+    pose.chestRotation.slerp(cheerRotation, amount);
+
+    for (const index of [LEFT, RIGHT]) {
+      const side = SIDES[index];
+      const hand = index === leadFoot ? wanted.otherHand : wanted.hitHand;
+      wantedHands.set(side * hand.x, hand.y, hand.z);
+      if (celebration.kind === 'handsOnKnees') {
+        const { ahead, side: apart, height } = CHEER.handsOnKnees;
+        toHandSpace(pose, fromHips(yaw, ahead, side * apart, height, platform), wantedHands);
+      } else if (wanted.slap > 0 && index !== leadFoot && state.teammate) {
+        // Both hands go to the same place halfway between the two players.
+        platform.subVectors(state.teammate.position, state.position).multiplyScalar(0.5).setY(CELEBRATION.highFive.height);
+        wantedHands.lerp(toHandSpace(pose, platform, divePlace), wanted.slap);
+      }
+      cheer.hands[index].lerp(wantedHands, wanted.slap > 0 ? Math.max(follow, share(2 * CHEER.poseRate)) : follow);
+    }
+  }
+
   /** Follows the clock of the dive, and fades out while the player gets up. */
   private updateDive({ action }: PlayerState, deltaSeconds: number): void {
     const { smoothstep } = THREE.MathUtils;
@@ -627,7 +695,10 @@ export class PlayerAnimator {
   }
 
   /** The head follows the ball, up and down too, as far as the neck allows. */
-  private updateHead(state: PlayerState, lookAt: THREE.Vector3, deltaSeconds: number): void {
+  private updateHead(state: PlayerState, ball: THREE.Vector3, deltaSeconds: number): void {
+    const { celebration, teammate } = state;
+    const isBeaten = celebration?.kind === 'headInHands' || celebration?.kind === 'handsOnKnees';
+    const lookAt = celebration && teammate ? platform.copy(teammate.position).setY(HEAD_HEIGHT) : ball;
     const dx = lookAt.x - state.position.x;
     const dy = lookAt.y - (state.position.y + HEAD_HEIGHT);
     const dz = lookAt.z - state.position.z;
@@ -638,13 +709,68 @@ export class PlayerAnimator {
       wantedYaw = 0;
       wantedPitch = 0;
     }
+    if (isBeaten) {
+      wantedYaw = 0;
+      wantedPitch = CHEER.lookDown;
+    }
     const share = 1 - Math.exp(-HEAD_TURN_RATE * deltaSeconds);
     this.headYaw += (THREE.MathUtils.clamp(wantedYaw, -HEAD_MAX_YAW, HEAD_MAX_YAW) - this.headYaw) * share;
-    this.headPitch += (THREE.MathUtils.clamp(wantedPitch, -0.5, 0.9) - this.headPitch) * share;
+    this.headPitch += (THREE.MathUtils.clamp(wantedPitch, isBeaten ? CHEER.lookDown : -0.5, 0.9) - this.headPitch) * share;
 
     this.pose.headRotation
       .setFromAxisAngle(UP, state.yaw + this.headYaw)
       .multiply(turn.setFromAxisAngle(axis.set(1, 0, 0), this.headPitch));
+  }
+}
+
+interface CheerPose {
+  drop: number;
+  tilt: number;
+  hop: number;
+  hipsBack: number;
+  elbowsUp: number;
+  slap: number; // 0 = the hitting hand is where `hitHand` says, 1 = at the teammate's hand
+  hitHand: { x: number; y: number; z: number };
+  otherHand: { x: number; y: number; z: number };
+}
+
+/** What the body wants to look like at this moment of a reaction. */
+function cheerPose({ kind, elapsed, slap, isFinal }: Celebration): CheerPose {
+  const { lerp, smoothstep } = THREE.MathUtils;
+  const time = Math.max(elapsed, 0);
+  const still = { drop: 0.03, tilt: 0.08, hop: 0, hipsBack: 0, elbowsUp: 0, slap: 0, hitHand: CHEER.restHand, otherHand: CHEER.restHand };
+  switch (kind) {
+    case 'highFive': {
+      const { contactAt, slapSeconds } = CELEBRATION.highFive;
+      const since = slap ?? 0;
+      const reach = smoothstep(since, contactAt * 0.5, contactAt) * (1 - smoothstep(since, contactAt + 0.1, slapSeconds));
+      return { ...still, slap: reach, hitHand: CHEER.raised };
+    }
+    case 'armsUp': {
+      const { seconds, hand, hop, hopFinal, landingDrop } = CHEER.armsUp;
+      const height = Math.sin(Math.PI * ((time / seconds) % 1)); // 0 on the sand, 1 at the top
+      return {
+        ...still,
+        drop: landingDrop * (1 - Math.min(height * 2, 1)),
+        hop: height * (isFinal ? hopFinal : hop),
+        hitHand: hand,
+        otherHand: hand,
+      };
+    }
+    case 'fist': {
+      const { seconds, up, down, drop, tilt: lean } = CHEER.fist;
+      const pull = (1 - Math.cos((2 * Math.PI * time) / seconds)) / 2; // 0 = fist up, 1 = pulled down
+      const hitHand = { x: lerp(up.x, down.x, pull), y: lerp(up.y, down.y, pull), z: lerp(up.z, down.z, pull) };
+      return { ...still, drop: still.drop + drop * pull, tilt: still.tilt + lean * pull, hitHand };
+    }
+    case 'headInHands': {
+      const { hand, drop, tilt: lean } = CHEER.headInHands;
+      return { ...still, drop, tilt: lean, elbowsUp: 1, hitHand: hand, otherHand: hand };
+    }
+    case 'handsOnKnees': {
+      const { drop, tilt: lean, hipsBack } = CHEER.handsOnKnees;
+      return { ...still, drop, tilt: lean, hipsBack };
+    }
   }
 }
 

@@ -1,4 +1,5 @@
 import { isBlockTime } from '../gameplay/block';
+import { steerCelebration } from '../gameplay/celebration';
 import { ActionCommand } from '../gameplay/commands';
 import { PlayerRole, PlayerState, dutyOf } from '../gameplay/playerState';
 import { BallState } from '../physics/ballState';
@@ -36,6 +37,8 @@ export class HumanController {
     const held = (code: string): number => (input.isPressed(code) ? 1 : 0);
     commands.moveX = held('KeyD') - held('KeyA');
     commands.moveZ = held('KeyS') - held('KeyW');
+    // Between rallies the player joins the celebration, unless a key says to go somewhere else.
+    if (player.celebration && commands.moveX === 0 && commands.moveZ === 0) steerCelebration(player);
 
     commands.isHoldingBlock = input.isPressed(BLOCK_KEY);
 

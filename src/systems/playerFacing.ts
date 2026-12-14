@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { DIVE } from '../gameplay/actionConfig';
+import { celebrationYaw } from '../gameplay/celebration';
 import { PlayerState, forwardOf, wrapAngle, yawToNet, yawToward } from '../gameplay/playerState';
 import { BallState } from '../physics/ballState';
 import {
@@ -11,7 +12,7 @@ import {
 
 /**
  * Turns a player smoothly toward a live ball, or toward the net once the ball is dead
- * or while spiking, blocking or serving. A dive turns the body into its own direction.
+ * or while spiking, blocking or serving. A celebration has its own direction. A dive turns the body into its own direction.
  * Running sideways also opens the body part of the way into the run. Running straight at or away
  * from the ball does not, so players backpedal with their eyes on the ball.
  */
@@ -33,6 +34,7 @@ function yawToLookAt(player: PlayerState, ball: BallState): number {
   const { action } = player;
   const { kind } = action;
   if (action.kind === 'dive') return yawToward(action.direction.x, action.direction.z);
+  if (player.celebration && kind === 'free') return celebrationYaw(player, player.celebration);
   if (kind === 'spike' || kind === 'block' || kind === 'serve' || ball.landing !== null) return yawToNet(player.half);
   const dx = ball.position.x - player.position.x;
   const dz = ball.position.z - player.position.z;

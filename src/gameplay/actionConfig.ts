@@ -263,6 +263,23 @@ export const MATCH = {
   pointsToWin: 11,
   winBy: 2,
   pauseSeconds: 2, // from the point until everyone is placed for the next serve
+  finalPauseSeconds: 4.5, // from the last point until the result screen
+} as const;
+
+/** The reactions after a point. */
+export const CELEBRATION = {
+  delay: { from: 0.08, to: 0.28 }, // seconds before a player reacts
+  highFive: {
+    chance: 0.65,
+    maxGap: 4.5,        // meters between the winners. Further apart they would not meet in time
+    standApart: 0.85,   // where they stop...
+    slapGap: 1,         // ...and how close they have to be for the hands to go up
+    arriveRate: 7,      // per second, like CPU.arriveRate
+    contactAt: 0.24,    // seconds from the hands going up until they meet
+    slapSeconds: 0.55,
+    giveUpSeconds: 1.4, // the teammate ran off
+    height: 1.72,
+  },
 } as const;
 
 /** CPU players of either team. They press the same commands as a person, so these only decide when and where. */

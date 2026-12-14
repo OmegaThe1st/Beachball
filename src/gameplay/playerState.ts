@@ -116,6 +116,18 @@ export type PlayerAction =
   | BlockAction
   | { kind: 'recover'; remaining: number };
 
+/**
+ * How a player reacts to a point, until everyone is placed for the next serve. It only moves and poses the body.
+ * `elapsed` starts below zero, so that nobody reacts at once. `slap` is seconds since the hands went up for
+ * the high five, or null before that.
+ */
+export interface Celebration {
+  kind: 'highFive' | 'armsUp' | 'fist' | 'headInHands' | 'handsOnKnees';
+  elapsed: number;
+  slap: number | null;
+  isFinal: boolean; // after the last point of the match
+}
+
 /** The one-word summary of a contact: how good it was or, if it was poor, the main reason. */
 export type ContactVerdict =
   | 'perfect'
@@ -165,6 +177,7 @@ export interface PlayerState {
   movementScale: number;   // 1 = full speed. Actions lower it while they hold the player
   touchLockout: number;    // seconds until this player may touch the ball again
   lastContact: ContactEvent | null;
+  celebration: Celebration | null; // only between rallies
 }
 
 export function createPlayerState(half: CourtHalf, role: PlayerRole, x: number, z: number): PlayerState {
@@ -183,6 +196,7 @@ export function createPlayerState(half: CourtHalf, role: PlayerRole, x: number, 
     movementScale: 1,
     touchLockout: 0,
     lastContact: null,
+    celebration: null,
   };
 }
 
@@ -193,6 +207,7 @@ export function placePlayer(player: PlayerState, x: number, z: number): void {
   player.yaw = yawToNet(player.half);
   player.action = { kind: 'free' };
   player.touchLockout = 0;
+  player.celebration = null;
   player.commands.moveX = 0;
   player.commands.moveZ = 0;
   player.commands.clearQueue();

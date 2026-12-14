@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BLOCK, CPU, DIVE, RECEIVE, SERVE, SET, SET_POSITIONS, SET_TEMPOS, SPIKE, SetPosition, SetTempo } from '../gameplay/actionConfig';
 import { predictLanding, secondsToFallTo } from '../gameplay/ballPrediction';
 import { isBlockTime } from '../gameplay/block';
+import { steerCelebration } from '../gameplay/celebration';
 import { divePlatformAt } from '../gameplay/dive';
 import { homeOf } from '../gameplay/match';
 import { PlayerState, ServeAction, SetChoice, SpikeAction, canTouch, isThirdTouchNext, sideSign } from '../gameplay/playerState';
@@ -71,6 +72,10 @@ export class CpuController {
     }
 
     player.commands.isHoldingBlock = false; // unless block() says otherwise below
+    if (player.celebration) {
+      steerCelebration(player);
+      return;
+    }
     let spot: THREE.Vector3 | null = null;
     if (ball.landing === null) {
       // A ball off the own block is received like any other: the block did not count as a touch.
