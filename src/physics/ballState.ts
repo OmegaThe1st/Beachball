@@ -33,6 +33,7 @@ export interface BallTouch {
   half: CourtHalf;
   by: object | null; // the player, only ever compared. null = a debug ball
   number: number;    // which of the team's three touches it is. 0 = a serve or a block, which do not count
+  isTip?: boolean;   // a spike played softly with the fingers
 }
 
 /** A sideways push that keeps changing direction, so the ball swerves. It never changes the height or the timing. */

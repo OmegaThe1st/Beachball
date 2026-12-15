@@ -141,7 +141,15 @@ const SWING_KEYS: readonly Keyframe<SwingName>[] = [
   { at: 0.07, tilt: 0.24, twist: -0.38, elbowUp: 0.15, hitX: 0, hitY: 0.12, hitZ: -0.52, otherX: 0.22, otherY: -0.24, otherZ: -0.16 },
   { at: 0.2, tilt: 0.34, twist: -0.42, elbowUp: 0, hitX: -0.14, hitY: -0.4, hitZ: -0.3, otherX: 0.28, otherY: -0.3, otherZ: 0 },
 ];
-const SWING_HAND_BEHIND_BALL = 0.13;
+const SWING_HAND = { behind: 0.13, under: 0 }; // where the hand touches the ball, from its center
+// The tip, in the same terms. Up to contact it looks like the swing. Then the arm just stays up, almost straight,
+// with the fingers under the ball, and is lowered without any follow-through.
+const TIP_KEYS: readonly Keyframe<SwingName>[] = [
+  { at: 0, tilt: 0.02, twist: 0.05, elbowUp: 0.4, hitX: 0.06, hitY: 0.55, hitZ: -0.14, otherX: 0.24, otherY: 0.02, otherZ: -0.34 },
+  { at: 0.14, tilt: 0.05, twist: 0, elbowUp: 0.35, hitX: 0.07, hitY: 0.55, hitZ: -0.26, otherX: 0.28, otherY: -0.06, otherZ: -0.3 },
+  { at: 0.3, tilt: 0.12, twist: 0, elbowUp: 0.15, hitX: 0.2, hitY: 0.2, hitZ: -0.42, otherX: 0.32, otherY: -0.12, otherZ: -0.3 },
+];
+const TIP_HAND = { behind: 0.08, under: 0.14 };
 const SWING_HAND_SETTLE_SECONDS = 0.1; // after contact, from the ball's real place into the follow-through
 const SWING_FADE_OUT = { from: 0.18, to: 0.38 }; // seconds after contact, into the landing
 
@@ -256,9 +264,10 @@ export class PlayerAnimator {
   private ballInHand = 0;    // 1 = a server's hand is under the ball, fading once it is let go
   private readonly heldBall = new THREE.Vector3(); // from the feet
   private swingProgress = 0; // 0 = arm cocked, 1 = the hand has reached the ball
+  private isTip = false;     // the swing is a tip: TIP_KEYS instead of SWING_KEYS
   private swingSince = 0;    // seconds since it did; negative before
   private readonly swingPoint = new THREE.Vector3();  // where the hand meets the ball, from the feet
-  private readonly swingOffset = new THREE.Vector3(); // that place compared with the first pose in SWING_KEYS
+  private readonly swingOffset = new THREE.Vector3(); // that place compared with the first pose of the swing
   private blockAmount = 0;   // 0 = not blocking, 1 = fully in the pose
   private blockArms = 0;     // 0 = hands at the shoulders, 1 = over the net
   private blockDrop = 0;
@@ -306,7 +315,8 @@ export class PlayerAnimator {
     const swingLeft = 1 - THREE.MathUtils.smoothstep(this.swingSince, SWING_FADE_OUT.from, SWING_FADE_OUT.to);
     const bodySwing = THREE.MathUtils.smoothstep(this.swingProgress, 0, 1) * swingLeft;
     const armSwing = this.swingProgress ** 2 * swingLeft;
-    const swingPose = (name: SwingName): number => sampleKeyframes(SWING_KEYS, name, this.swingSince);
+    const swingKeys = this.isTip ? TIP_KEYS : SWING_KEYS;
+    const swingPose = (name: SwingName): number => sampleKeyframes(swingKeys, name, this.swingSince);
     const isServe = this.spikeKeys === SERVE_KEYS;
     const spikePose = (name: SpikeName): number => {
       const pose = sampleKeyframes(this.spikeKeys, name, this.spikeTime);
@@ -573,7 +583,10 @@ export class PlayerAnimator {
       const { swing } = action;
       this.swingProgress = swing ? Math.min(swing.elapsed / swing.contactAt, 1) : 0;
       this.swingSince = swing ? swing.elapsed - swing.contactAt : -1;
-      if (swing) this.swingPoint.copy(swing.point);
+      if (swing) {
+        this.swingPoint.copy(swing.point);
+        this.isTip = swing.isTip;
+      }
     } else if (this.spikeAmount > 0) {
       this.spikeTime += deltaSeconds;
       this.swingSince += deltaSeconds;
@@ -725,9 +738,11 @@ export class PlayerAnimator {
   private aimSwing(side: number): void {
     const hasLeftBall = this.swingSince > SWING_HAND_SETTLE_SECONDS / 3;
     if (this.swingProgress === 0 || hasLeftBall) return;
-    const [atContact] = SWING_KEYS;
+    const [atContact] = this.isTip ? TIP_KEYS : SWING_KEYS;
+    const hand = this.isTip ? TIP_HAND : SWING_HAND;
     toHandSpace(this.pose, this.swingPoint, ballAtHit);
-    ballAtHit.z += SWING_HAND_BEHIND_BALL;
+    ballAtHit.y -= hand.under;
+    ballAtHit.z += hand.behind;
     this.swingOffset.set(
       ballAtHit.x - side * atContact.hitX,
       ballAtHit.y - atContact.hitY,

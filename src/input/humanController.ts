@@ -12,7 +12,7 @@ import { KeyboardInput } from './keyboard';
  */
 const KEY_BINDINGS: Record<PlayerRole, Record<string, ActionCommand>> = {
   setter: { Space: 'receive', KeyL: 'dive', KeyJ: 'cyclePosition', KeyK: 'cycleTempo' },
-  spiker: { Space: 'receive', KeyL: 'dive', KeyJ: 'spike' },
+  spiker: { Space: 'receive', KeyL: 'dive', KeyJ: 'spike', KeyK: 'tip' },
 };
 
 /** With the ball in hand, the role does not matter. */

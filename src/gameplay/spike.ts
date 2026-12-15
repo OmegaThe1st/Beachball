@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { stepBall } from '../physics/ballPhysics';
 import { BallState, CourtHalf, Point3, launchBall } from '../physics/ballState';
 import { GRAVITY, NET_HEIGHT, SPIKE_LINE_DISTANCE } from '../world/constants';
-import { SET, SPIKE, SetTempo, TOUCH_LOCKOUT_SECONDS } from './actionConfig';
+import { SET, SPIKE, SetTempo, TIP, TOUCH_LOCKOUT_SECONDS } from './actionConfig';
 import { secondsToFallTo } from './ballPrediction';
 import { followCurve } from './curve';
-import { secondsToClear, velocityToArrive } from './launchSolver';
+import { flightSeconds, secondsToClear, velocityToArrive } from './launchSolver';
 import {
   ApproachPoint,
   ContactEvent,
@@ -64,9 +64,12 @@ export function updateSpike(player: PlayerState, ball: BallState, deltaSeconds: 
   const { action } = player;
   if (action.kind !== 'spike') return null;
 
-  // The first press in the air swings. All others do nothing, instead of waiting to start another approach.
-  for (let age = player.commands.take('spike'); age !== null; age = player.commands.take('spike')) {
-    if (action.swing === null && secondsSinceTakeoff(action) >= 0) action.swing = planSwing(player, action, ball, age);
+  // The first press in the air swings or tips. All others do nothing, instead of waiting to start another approach.
+  for (const command of ['spike', 'tip'] as const) {
+    for (let age = player.commands.take(command); age !== null; age = player.commands.take(command)) {
+      if (action.swing !== null || secondsSinceTakeoff(action) < 0) continue;
+      action.swing = planSwing(player, action, ball, age, command === 'tip');
+    }
   }
   const contact = action.swing && updateSwing(player, action, action.swing, ball, deltaSeconds);
   moveThroughJump(player, action, deltaSeconds);
@@ -147,8 +150,14 @@ function planApproach(
   ];
 }
 
-/** Works out, at the moment of the press, whether the hand will meet the ball, when and where. */
-function planSwing(player: PlayerState, action: SpikeAction, ball: BallState, pressAge: number): Swing {
+/** Works out, at the moment of the press, whether the hand will meet the ball, when and where. The same for a tip. */
+function planSwing(
+  player: PlayerState,
+  action: SpikeAction,
+  ball: BallState,
+  pressAge: number,
+  isTip: boolean,
+): Swing {
   const airTime = secondsSinceTakeoff(action);
   const swing: Swing = {
     elapsed: pressAge,
@@ -159,6 +168,7 @@ function planSwing(player: PlayerState, action: SpikeAction, ball: BallState, pr
     touch: ball.lastTouch,
     miss: 'early',
     hasHit: false,
+    isTip,
   };
   if (ball.landing !== null) swing.miss = 'late';
   if (!canTouch(player, ball) || ball.lastTouch?.kind !== 'set') return swing;
@@ -226,7 +236,7 @@ function updateSwing(
   return hit(player, action.tempo, swing, ball);
 }
 
-/** Sends the ball over the net. Like a pass, every mistake has its own look. */
+/** Sends the ball over the net, as well as the body and the press deserve. */
 function hit(player: PlayerState, tempo: SetTempo, swing: Swing, ball: BallState): ContactEvent {
   const alignment = rateAlignment(swing.offset.length());
   const height = rateHeight(ball.position.y);
@@ -235,12 +245,45 @@ function hit(player: PlayerState, tempo: SetTempo, swing: Swing, ball: BallState
   const timing = lerp(1, SPIKE.qualityAtTimingEdge, Math.max(early, late));
   const quality = sync * timing;
 
-  // Early floats long, late is driven down toward the net, off-center glances to the side it was on,
-  // and everything that costs quality costs speed.
+  const from = ball.position.clone();
+  const contact: SpikeContact = { offsetX: swing.offset.x, alignment, quality, early, late };
+  if (swing.isTip) launchTip(player, ball, contact);
+  else launchSpike(player, ball, contact);
+
+  recordTouch(ball, player, 'spike').isTip = swing.isTip;
+  player.touchLockout = TOUCH_LOCKOUT_SECONDS;
+  const event: ContactEvent = {
+    kind: swing.isTip ? 'tip' : 'spike',
+    position: from,
+    quality,
+    positioning: sync,
+    timing,
+    lead: swing.lead,
+    verdict: judge(quality, timing, alignment, height, early > 0),
+  };
+  player.lastContact = event;
+  return event;
+}
+
+/** How the hand met the ball, from 0 to 1, except for the sideways offset in meters. */
+interface SpikeContact {
+  offsetX: number;
+  alignment: number;
+  quality: number;
+  early: number;
+  late: number;
+}
+
+/**
+ * Like a pass, every mistake has its own look. Early floats long, late is driven down toward the net, off-center
+ * glances to the side it was on, and everything that costs quality costs speed.
+ */
+function launchSpike(player: PlayerState, ball: BallState, contact: SpikeContact): void {
+  const { offsetX, alignment, quality, early, late } = contact;
   const from = ball.position;
   const target = shotTarget(player.half, from.x, aimOf(player));
   const to: Point3 = {
-    x: target.x + swing.offset.x * SPIKE.deflection * (1 - alignment),
+    x: target.x + offsetX * SPIKE.deflection * (1 - alignment),
     y: ball.radius,
     z: target.z - sideSign(player.half) * SPIKE.earlyOvershoot * early,
   };
@@ -258,20 +301,24 @@ function hit(player: PlayerState, tempo: SetTempo, swing: Swing, ball: BallState
     y: 0,
     z: (-velocity.x / along) * SPIKE.topspin,
   });
+}
 
-  recordTouch(ball, player, 'spike');
-  player.touchLockout = TOUCH_LOCKOUT_SECONDS;
-  const event: ContactEvent = {
-    kind: 'spike',
-    position: from.clone(),
-    quality,
-    positioning: sync,
-    timing,
-    lead: swing.lead,
-    verdict: judge(quality, timing, alignment, height, early > 0),
+/** A soft arc that drops just behind the block. A poor one hangs and goes deeper, a late one falls into the net. */
+function launchTip(player: PlayerState, ball: BallState, contact: SpikeContact): void {
+  const { offsetX, alignment, quality, late } = contact;
+  const from = ball.position;
+  const sign = sideSign(player.half);
+  const aim = aimOf(player);
+  const best = aim === 0 ? { x: from.x, depth: TIP.depth.best } : { x: aim * TIP.angled.x, depth: TIP.angled.depth };
+  const to: Point3 = {
+    x: best.x + offsetX * TIP.deflection * (1 - alignment),
+    y: ball.radius,
+    z: -sign * lerp(TIP.depth.worst, best.depth, quality),
   };
-  player.lastContact = event;
-  return event;
+  const apex = from.y + lerp(TIP.rise.worst, TIP.rise.best, quality);
+  const velocity = velocityToArrive(from, to, flightSeconds(from.y, apex, to.y));
+  velocity.y -= TIP.lateDrop * late * late; // squared, so a slightly late one still gets over
+  launchBall(ball, velocity, { x: -sign * TIP.spin, y: 0, z: 0 });
 }
 
 /** The way a shot goes in world x: toward the sideline at -x, straight, or toward the one at +x. */

@@ -146,8 +146,9 @@ export class CpuController {
   }
 
   private isStillReacting(): boolean {
-    const kind = this.ball.lastTouch?.kind;
-    return (kind === 'spike' || kind === 'block') && this.sinceTouch < this.skill.reactionSeconds[kind];
+    const touch = this.ball.lastTouch;
+    if (touch?.kind !== 'spike' && touch?.kind !== 'block') return false;
+    return this.sinceTouch < this.skill.reactionSeconds[touch.isTip ? 'tip' : touch.kind];
   }
 
   /** Waits at the net during the other team's pass, then lines up with one of the shots and jumps with the spiker. */

@@ -7,6 +7,7 @@ const STYLE = {
   receive: { seconds: 0.8, fontSize: 20, rise: 0.4, punch: 0.5 }, // rise = meters it drifts up
   serve: { seconds: 0.9, fontSize: 24, rise: 0.5, punch: 0.5 },
   spike: { seconds: 0.9, fontSize: 24, rise: 0.5, punch: 0.7 },
+  tip: { seconds: 0.9, fontSize: 22, rise: 0.4, punch: 0.3 },
   block: { seconds: 0.9, fontSize: 24, rise: 0.5, punch: 0.7 },
   set: { seconds: 0.45, fontSize: 12, rise: 0.15, punch: 0 },
 };

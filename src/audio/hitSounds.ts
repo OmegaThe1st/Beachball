@@ -32,6 +32,12 @@ export const HIT_SOUNDS = {
     voices.hiss(at, { filter: 'bandpass', from: 1000 + 1500 * quality, to: 700, seconds: 0.07, gain: 0.4 + 1.1 * quality });
   },
 
+  /** A quiet tap where everyone expects the slap. */
+  tip(voices: Voices, at: Placement, quality: number): void {
+    voices.tone(at, { from: 380, to: 220, seconds: 0.07, gain: 0.28 });
+    voices.hiss(at, { filter: 'bandpass', from: 1100 + 500 * quality, seconds: 0.03, gain: 0.28 });
+  },
+
   /** Two hands, so two slaps almost at once. */
   block(voices: Voices, at: Placement, quality: number): void {
     voices.tone(at, { from: 190, to: 70, seconds: 0.14, gain: 0.5 + 0.3 * quality });

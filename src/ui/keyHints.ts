@@ -8,6 +8,7 @@ const LABELS: Record<ActionCommand, string> = {
   receive: 'Receive',
   dive: 'Dive',
   spike: 'Approach, then hit',
+  tip: 'Tip (in the air)',
   block: 'Hold to block',
   cyclePosition: 'Set position',
   cycleTempo: 'Set tempo',

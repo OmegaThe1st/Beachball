@@ -47,6 +47,7 @@ export interface Swing {
   /** Why the hand will not meet the ball, or null if it will. */
   miss: 'early' | 'late' | 'reach' | null;
   hasHit: boolean;
+  isTip: boolean; // the fingers push the ball instead of the arm swinging through it
 }
 
 /**
@@ -158,7 +159,7 @@ export type ContactVerdict =
 
 /** A player touched the ball. Effects, feedback and debug tools read this. */
 export interface ContactEvent {
-  kind: 'serve' | 'receive' | 'set' | 'spike' | 'block';
+  kind: 'serve' | 'receive' | 'set' | 'spike' | 'tip' | 'block';
   position: THREE.Vector3; // the ball's center at contact
   quality: number;         // 0..1, positioning and timing combined
   positioning: number;     // 0..1. For a spike: the synchronization with the set. Always 1 for a serve

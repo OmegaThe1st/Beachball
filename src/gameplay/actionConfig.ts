@@ -189,6 +189,20 @@ export const SPIKE = {
 } as const;
 
 /**
+ * Tip: the spike's approach, jump and timing, but the fingers push the ball softly over the block. It drops short,
+ * behind the hands and in front of the defenders. A poor one hangs longer and goes deeper, which makes it easy to dig.
+ */
+export const TIP = {
+  depth: { best: 2.1, worst: 4 }, // from the net
+  angled: { x: 2.6, depth: 1.7 }, // a clean one toward a sideline
+  // Meters above the contact. The best just clears a full block, so a low contact runs into the hands.
+  rise: { best: 0.36, worst: 1.3 },
+  lateDrop: 7,   // the worst late press sends the ball down this much faster (m/s), into the net
+  deflection: 2, // how strongly an off-center ball glances off sideways
+  spin: 3,       // radians per second, visual only
+} as const;
+
+/**
  * Serve: a standing float. The first press tosses the ball, the second hits it on the way down.
  * Quality is timing only, and where the server stands along the baseline is the aim.
  * Places are from the feet: `side` toward the hitting arm, `forward` toward the net.
@@ -335,8 +349,9 @@ export type Difficulty = (typeof DIFFICULTIES)[number];
 
 /** How well a CPU player reads the game and how exact its presses are. It never changes speed, reach or physics. */
 export interface CpuSkill {
-  // A hard hit changes the ball's direction too suddenly to read at once.
-  reactionSeconds: { spike: number; block: number };
+  // A hard hit changes the ball's direction too suddenly to read at once. A tip takes longest, because everyone is
+  // braced for the hit: the main dial for how many tips are dug.
+  reactionSeconds: { spike: number; tip: number; block: number };
   readError: number; // meters: how far off a spike's possible spot it may stand, either way. The main dial for how many it digs
   floatError: number; // meters: how far off it may judge a floating serve, either way. The main dial for how strong one is
   block: {
@@ -354,7 +369,7 @@ export interface CpuSkill {
 /** The opponents play at the chosen difficulty. The human's teammate is always medium. */
 export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
   easy: {
-    reactionSeconds: { spike: 0.36, block: 0.4 },
+    reactionSeconds: { spike: 0.36, tip: 0.56, block: 0.4 },
     readError: 3.6,
     floatError: 1.8,
     block: { chance: 0.5, lineUpError: 0.7, jumpError: 0.4 },
@@ -364,7 +379,7 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
     serveError: 0.13,
   },
   medium: {
-    reactionSeconds: { spike: 0.25, block: 0.28 },
+    reactionSeconds: { spike: 0.25, tip: 0.52, block: 0.28 },
     readError: 2.4,
     floatError: 1.5,
     block: { chance: 0.85, lineUpError: 0.45, jumpError: 0.26 },
@@ -374,7 +389,7 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
     serveError: 0.1, // about 1 in 12 goes into the net
   },
   hard: {
-    reactionSeconds: { spike: 0.18, block: 0.2 },
+    reactionSeconds: { spike: 0.18, tip: 0.5, block: 0.2 },
     readError: 1.5,
     floatError: 1.2,
     block: { chance: 0.95, lineUpError: 0.25, jumpError: 0.15 },

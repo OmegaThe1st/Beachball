@@ -65,6 +65,8 @@ There is no test runner or linter. Behavior is checked by playing with the debug
 
 **The hit.** The first press in the air swings, once per jump; `planSwing` settles contact or miss right then, because ball and jumper fall equally and their relative path is a straight line. Synchronization (alignment x contact height) and timing (a window per tempo, narrowed by poor synchronization) multiply into quality. Early floats deep, late goes down into the net, off-center glances sideways, low contact is hit slower to clear the tape. The animator layers `SWING_KEYS` (seconds from contact) over the jump poses and sends the hand to `Swing.point`. The direction held at the moment of contact is the aim (`aimOf`, `SPIKE.angled`). `main.ts` skips `stepBall` on the frame of a hit so the hit pause shows the ball on the hand.
 
+**Tip.** The `tip` command in the air is the same `Swing` with `isTip`: same approach, window, rating and aim, so nothing gives it away before the touch. Only the launch differs (`launchTip`, numbers in `TIP`): a soft arc that just clears a full block and drops short. A poor one hangs and goes deeper, a low contact runs into the hands, a late press goes into the net. It counts as a spike everywhere (`lastTouch.kind` is `spike`, with `isTip` set); only the `ContactEvent` is a `tip`, for the effects and sound. The animator plays `TIP_KEYS` instead of `SWING_KEYS`. `reactionSeconds.tip` in `CPU_SKILL` is the main dial for how many are dug. CPU players do not tip yet.
+
 **Block** (`gameplay/block.ts`), for either role while `isBlockTime` says the other team is attacking. Holding the key loads the legs, letting go jumps (`PlayerCommands.isHoldingBlock`). `loadPower` turns the hold into jump height, best in the middle; the crouch shows it, so its depth is the cue for when to let go. `meetSpike` checks the hands at the exact moment the spike passes them: sideways offset is `centering`, height over the ball is `coverage`. Off-center wipes off the hands sideways, low coverage is a soft block on the own side, otherwise it is stuffed. A block does not count as a touch, so `canTouch` and the CPU make an exception for `lastTouch.kind === 'block'`.
 
 **Player state vs. visual.** `PlayerState` is pure data, with `position` at the feet. `PlayerVisual` only reads it. Lean, animation and effects belong in the visual and must never change reach or timing.
@@ -93,7 +95,8 @@ There is no test runner or linter. Behavior is checked by playing with the debug
 - **Spike:** the first J commits to the set selection at that moment and starts an automatic approach and jump with movement locked. The second J hits. Synchronization (alignment, contact height, quality of the execution window) and execution timing (contact quality) are separate. A badly timed but reachable ball gives poor contact; out of reach is a miss.
 - **Block:** hold J near the net to load, let go to jump. Too short or too long a hold gives a lower jump, the middle is best. The jump must also meet the spike in time. Three outcomes: stuffed, soft block on the own side, off the hands sideways. It does not count as one of the three touches.
 - **Handedness:** players are right-handed. Define poses by hitting arm and other arm, so it stays one setting.
-- **Spike direction:** straight ahead, or toward the left or right sideline by holding A or D at contact. It exists so that a blocker has to guess. No tips or intentional weak hits yet.
+- **Spike direction:** straight ahead, or toward the left or right sideline by holding A or D at contact. It exists so that a blocker has to guess.
+- **Tip:** K in the air instead of J, aimed with A and D the same way. It looks like the spike until the last moment; then the fingers push the ball, without a swing.
 
 ## Debug tools
 

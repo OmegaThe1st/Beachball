@@ -90,6 +90,12 @@ function showContact(player: PlayerState, contact: ContactEvent): void {
     ballVisual.squash(ballState.velocity, 0.12);
     return;
   }
+  if (contact.kind === 'tip') {
+    clock.hold(0.015);
+    ballVisual.squash(ballState.velocity, 0.14);
+    contactEffects.flash(contact.position, 0.3 * contact.quality);
+    return;
+  }
   if (contact.kind === 'serve') {
     clock.hold(0.02 + 0.03 * contact.quality);
     ballVisual.squash(ballState.velocity, 0.15 + 0.2 * contact.quality);
@@ -175,7 +181,7 @@ startGameLoop(
     for (const { state } of players) {
       const contact = updatePlayerActions(state, ballState, deltaSeconds);
       if (contact) showContact(state, contact);
-      if (contact && ['spike', 'serve', 'block'].includes(contact.kind)) isHit = true;
+      if (contact && ['spike', 'tip', 'serve', 'block'].includes(contact.kind)) isHit = true;
       updatePlayerMovement(state, deltaSeconds);
       if (isLandingDive(state, deltaSeconds)) {
         contactEffects.kickSand(state.position, 1);

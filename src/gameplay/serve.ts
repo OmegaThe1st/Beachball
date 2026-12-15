@@ -128,6 +128,7 @@ function planSwing(player: PlayerState, action: ServeAction, ball: BallState, pr
     touch: action.touch,
     miss: 'late',
     hasHit: false,
+    isTip: false,
   };
   if (lead < SERVE.timing.tooLate || ball.landing !== null) return swing;
 

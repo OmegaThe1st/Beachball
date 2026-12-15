@@ -193,7 +193,7 @@ function judgeRally({ landing, lastTouch }: BallState): Point | null {
   let reason = 'Ball down';
   if (lastTouch.kind === 'serve') reason = wonByTouch ? 'Ace' : 'Missed serve';
   else if (!landing.inBounds) reason = 'Out';
-  else if (lastTouch.kind === 'spike') reason = wonByTouch ? 'Spike' : 'Into the net';
+  else if (lastTouch.kind === 'spike') reason = !wonByTouch ? 'Into the net' : lastTouch.isTip ? 'Tip' : 'Spike';
   else if (lastTouch.kind === 'block' && wonByTouch) reason = 'Block';
   return { winner, reason };
 }
