@@ -177,10 +177,10 @@ export const SPIKE = {
 
   // The shot: straight ahead, or angled toward a sideline by holding that direction at contact.
   depth: 6.3,
-  // Angled shots land here: this far from the middle of the court, and shorter, which makes the angle sharp
-  // enough to pass a blocker who lined up with the ball.
-  angled: { x: 3.4, depth: 4.3 },
-  shotSeconds: { best: 0.36, worst: 0.75 }, // flight time of a straight shot. 0.36 is about 20 m/s
+  // Angled shots land here: this far from the middle of the court, and a little shorter, which makes the angle
+  // sharp enough to pass a blocker who lined up with the ball, but leaves a defender time to get there.
+  angled: { x: 3, depth: 5.2 },
+  shotSeconds: { best: 0.45, worst: 0.8 }, // flight time of a straight shot. 0.45 is about 16 m/s: just enough time to react and step
   netClearance: 0.08,  // a low contact is hit slower, so it still clears the tape by this much
   earlyOvershoot: 2.4, // the worst early press floats this much deeper, which is out
   lateDrop: 5,         // the worst late press sends the ball down this much faster (m/s), into the net
@@ -373,8 +373,8 @@ export interface CpuSkill {
 /** The opponents play at the chosen difficulty. The human's teammate is always medium. */
 export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
   easy: {
-    reactionSeconds: { spike: 0.36, tip: 0.56, block: 0.4 },
-    readError: 3.6,
+    reactionSeconds: { spike: 0.26, tip: 0.54, block: 0.28 },
+    readError: 2.6,
     floatError: 1.8,
     block: { chance: 0.5, lineUpError: 0.7, jumpError: 0.4 },
     receiveError: 0.12, // much more than this and it misses the receive altogether, so every serve is an ace
@@ -385,8 +385,8 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
     adapt: 0.25,
   },
   medium: {
-    reactionSeconds: { spike: 0.25, tip: 0.52, block: 0.28 },
-    readError: 2.4,
+    reactionSeconds: { spike: 0.14, tip: 0.48, block: 0.18 },
+    readError: 1.8,
     floatError: 1.5,
     block: { chance: 0.85, lineUpError: 0.45, jumpError: 0.26 },
     receiveError: 0.1,
@@ -397,8 +397,8 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
     adapt: 0.5,
   },
   hard: {
-    reactionSeconds: { spike: 0.18, tip: 0.5, block: 0.2 },
-    readError: 1.5,
+    reactionSeconds: { spike: 0.09, tip: 0.45, block: 0.12 },
+    readError: 1.1,
     floatError: 1.2,
     block: { chance: 0.95, lineUpError: 0.25, jumpError: 0.15 },
     receiveError: 0.05,
@@ -426,6 +426,7 @@ export const CPU = {
   // out when the spiker cannot make it any more.
   claimRadius: 0.6,
   lungeReach: 0.6,      // counts as being there from this far away
+  setMargin: 0.25,      // seconds. A CPU setter only picks sets the spiker can start the approach for with this to spare
 
   // Defense: while the other team's set is in the air, each defender moves to where a spike may land.
   defense: {
@@ -437,7 +438,7 @@ export const CPU = {
     netDistance: 0.9,   // where it waits
     lineUpRange: 0.8,   // does not jump when still this far from the spot
     hold: { aim: 0.38, error: 0.3 }, // how long it loads the legs. See BLOCK.hold
-    spikeSeconds: 0.06, // from the hit until the ball passes the hands
+    spikeSeconds: 0.075, // from the hit until the ball passes the hands
   },
   // The dive, for a ball it cannot reach on its feet.
   dive: {
@@ -448,7 +449,7 @@ export const CPU = {
 
   // Picking the shot, at the swing: the one that lands furthest from any opponent, and past the block.
   shot: {
-    tipWeight: 0.6, // a tip is slow, so it needs more open sand than a spike to be worth it
+    tipWeight: 0.45, // a tip is slow, so it needs more open sand than a spike to be worth it
   },
 
   receiveLead: 0.09,    // seconds before the ball's arrival it aims to press. A late press would let the ball drop

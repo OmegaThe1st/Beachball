@@ -369,11 +369,7 @@ export class CpuController {
 
     if (!setChoice.isFixed) {
       if (this.planned?.pass !== setChoice.pass) {
-        this.planned = {
-          pass: setChoice.pass,
-          position: this.setPosition ?? pick(SET_POSITIONS),
-          tempo: this.setTempo ?? pick(SET_TEMPOS),
-        };
+        this.planned = { pass: setChoice.pass, ...this.planSet(setChoice.pass) };
       }
       // One press per frame each, until the choice is the planned one.
       if (setChoice.position !== this.planned.position) commands.press('cyclePosition');
@@ -385,6 +381,33 @@ export class CpuController {
     const time = secondsToFallTo(ball, SET.hands.height) ?? 0;
     if (spot !== null && canArrive(player.position.distanceTo(spot), time)) return spot;
     return this.bump() ?? player.position;
+  }
+
+  /**
+   * A set the spiker can still get to: one whose approach can start on time from where the spiker is now.
+   * If none can, the slow one to the nearest position, which gives the most time.
+   */
+  private planSet(pass: BallTouch): { position: SetPosition; tempo: SetTempo } {
+    const { player, ball } = this;
+    const spiker = player.teammate;
+    const untilHands = secondsToFallTo(ball, SET.hands.height);
+    const options = SET_POSITIONS.filter((position) => this.setPosition === null || position === this.setPosition).flatMap(
+      (position) => SET_TEMPOS.filter((tempo) => this.setTempo === null || tempo === this.setTempo).map((tempo) => ({ position, tempo })),
+    );
+    if (spiker === null || untilHands === null) return pick(options);
+
+    const distanceTo = (option: { position: SetPosition; tempo: SetTempo }) =>
+      spiker.position.distanceTo(approachStart(spiker, { pass, ...option, isFixed: false }));
+    const reachable = options.filter((option) => {
+      const { tempo } = option;
+      const untilApproach =
+        untilHands + SET.contactSeconds + SET.flightSeconds[tempo] - SPIKE.groundSeconds[tempo] - SECONDS_TO_PEAK;
+      return canArrive(distanceTo(option), untilApproach - CPU.setMargin);
+    });
+    if (reachable.length > 0) return pick(reachable);
+    const slow = options.filter(({ tempo }) => tempo === 'slow');
+    const slowest = slow.length > 0 ? slow : options;
+    return slowest.reduce((best, option) => (distanceTo(option) < distanceTo(best) ? option : best));
   }
 
   /** Waits on the spiking line in front of the chosen position, and starts the approach on time. */
