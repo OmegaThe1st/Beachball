@@ -363,6 +363,7 @@ export interface CpuSkill {
   receiveError: number;
   diveError: number;
   swingError: number;
+  shotSense: number; // how often it picks the most open shot, spike or tip, rather than a random spike
   serveError: number;
 }
 
@@ -376,6 +377,7 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
     receiveError: 0.12, // much more than this and it misses the receive altogether, so every serve is an ace
     diveError: 0.13,
     swingError: 0.13,
+    shotSense: 0.2,
     serveError: 0.13,
   },
   medium: {
@@ -386,6 +388,7 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
     receiveError: 0.1,
     diveError: 0.09,
     swingError: 0.07,
+    shotSense: 0.5,
     serveError: 0.1, // about 1 in 12 goes into the net
   },
   hard: {
@@ -396,6 +399,7 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
     receiveError: 0.05,
     diveError: 0.05,
     swingError: 0.03,
+    shotSense: 0.8,
     serveError: 0.07,
   },
 };
@@ -434,6 +438,11 @@ export const CPU = {
     standingReach: 0.75, // a ball this far off at its arrival is still received standing
     lead: 0.22,          // seconds before the ball is low that it aims to start
     hope: 0.3,           // meters: still tries for a ball this far out of reach
+  },
+
+  // Picking the shot, at the swing: the one that lands furthest from any opponent, and past the block.
+  shot: {
+    tipWeight: 0.6, // a tip is slow, so it needs more open sand than a spike to be worth it
   },
 
   receiveLead: 0.09,    // seconds before the ball's arrival it aims to press. A late press would let the ball drop

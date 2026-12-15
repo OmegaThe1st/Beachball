@@ -18,6 +18,8 @@ import {
   secondsUntilHit,
   setArrivalX,
   shotTarget,
+  tipTarget,
+  crossingX,
   usefulAims,
 } from '../gameplay/spike';
 import { BallState, BallTouch, isFootprintOverCourt } from '../physics/ballState';
@@ -41,7 +43,7 @@ export class CpuController {
 
   private planned: { pass: BallTouch; position: SetPosition; tempo: SetTempo } | null = null;
   private serving: { action: ServeAction; x: number; wait: number } | null = null;
-  private aim = 0; // of the swing under way: -1, 0 or 1 in world x
+  private shot: { action: SpikeAction; isTip: boolean; aim: -1 | 0 | 1 } | null = null; // of the jump under way
   private lastTouch: BallTouch | null = null; // the touch being reacted to...
   private sinceTouch = 0;                     // ...and for how long
   /** How it reads the set it defends against. `guess` goes from the leftmost shot (0) to the rightmost (1). */
@@ -385,15 +387,38 @@ export class CpuController {
   /** The second press, in the air: hits when the ball is about to reach the hand. */
   private swing(action: SpikeAction): void {
     const { player, ball } = this;
-    if (action.swing !== null) player.commands.moveX = this.aim; // held until the hand meets the ball
-    if (action.swing !== null || secondsSinceTakeoff(action) < 0 || ball.lastTouch?.kind !== 'set') return;
+    if (secondsSinceTakeoff(action) < 0 || ball.lastTouch?.kind !== 'set') return;
+    // The shot is picked at takeoff and the aim held from then on, so the shoulders show it during the jump.
+    if (this.shot?.action !== action) {
+      const shot = Math.random() < this.skill.shotSense ? this.openShot() : { isTip: false, aim: pick(usefulAims(ball.position.x)) };
+      this.shot = { action, ...shot };
+    }
+    player.commands.moveX = this.shot.aim; // held until the hand meets the ball
+    if (action.swing !== null) return;
     const { perfectFrom, perfectTo } = SPIKE.timing[action.tempo];
     const lead = (perfectFrom + perfectTo) / 2 + this.skill.swingError * this.swingError;
     if (predictBallPassing(player, action, ball).arrival > lead) return;
-    player.commands.press('spike');
-    this.aim = pick(usefulAims(ball.position.x));
-    player.commands.moveX = this.aim;
+    player.commands.press(this.shot.isTip ? 'tip' : 'spike');
     this.swingError = randomError();
+  }
+
+  /** The spike or tip that lands furthest from the other team. A spike that crosses the net at a blocker is out. */
+  private openShot(): { isTip: boolean; aim: -1 | 0 | 1 } {
+    const { player, ball, opponents } = this;
+    const x = ball.position.x;
+    const blockers = opponents.filter((o) => o.action.kind === 'block' || o.position.z * sideSign(o.half) <= BLOCK.maxStartDistance);
+    let best = { isTip: false, aim: pick(usefulAims(x)) };
+    let bestScore = -Infinity;
+    for (const isTip of [false, true]) {
+      for (const aim of usefulAims(x)) {
+        const target = isTip ? tipTarget(player.half, x, aim) : shotTarget(player.half, x, aim);
+        if (!isTip && blockers.some((b) => Math.abs(crossingX(x, target) - b.position.x) <= BLOCK.maxReach)) continue;
+        const open = Math.min(...opponents.map((o) => Math.hypot(o.position.x - target.x, o.position.z - target.z)));
+        const score = isTip ? open * CPU.shot.tipWeight : open;
+        if (score > bestScore) [best, bestScore] = [{ isTip, aim }, score];
+      }
+    }
+    return best;
   }
 
   private home(): THREE.Vector3 {
@@ -411,12 +436,6 @@ export class CpuController {
     commands.moveX = way.x;
     commands.moveZ = way.z;
   }
-}
-
-/** Where along the net a spike hit at `fromX` passes over it on the way to its target. */
-function crossingX(fromX: number, target: { x: number; z: number }): number {
-  const { netDistance } = SET.target;
-  return THREE.MathUtils.lerp(fromX, target.x, netDistance / (netDistance + Math.abs(target.z)));
 }
 
 function canArrive(distance: number, seconds: number): boolean {

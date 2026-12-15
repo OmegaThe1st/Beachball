@@ -12,7 +12,7 @@ import {
 } from '../world/constants';
 import { CELEBRATION, SERVE as SERVE_ACTION } from '../gameplay/actionConfig';
 import { divePlatformAt } from '../gameplay/dive';
-import { AIR_SECONDS, secondsSinceTakeoff } from '../gameplay/spike';
+import { AIR_SECONDS, aimOf, secondsSinceTakeoff } from '../gameplay/spike';
 import { airSeconds, loadPower } from '../gameplay/block';
 import { Footwork, Stance, USUAL_STANCE, groundShare } from './footwork';
 import { Keyframe, sampleKeyframes } from './keyframes';
@@ -110,6 +110,8 @@ const SPIKE_KEYS: readonly Keyframe<SpikeName>[] = [
 const SPIKE_FADE_IN_SECONDS = 0.2; // from the start of the approach
 const SPIKE_FADE_OUT = { from: AIR_SECONDS + 0.1, to: AIR_SECONDS + 0.34 };
 const SPIKE_HIP_TWIST = 0.5; // share of the chest's twist the hips follow
+// In the air the shoulders turn toward the aim being held, so a defender can read the shot, but only late.
+const AIM_TURN = { yaw: 0.35, rate: 6 }; // radians at full turn; per second, how quickly it follows the aim
 
 // Serving, in the same terms, in seconds from the ball leaving the hand. Both arms rise with the toss. Then
 // the hitting elbow goes back beside the head while the other arm points at the ball, and the body waits
@@ -265,6 +267,7 @@ export class PlayerAnimator {
   private readonly heldBall = new THREE.Vector3(); // from the feet
   private swingProgress = 0; // 0 = arm cocked, 1 = the hand has reached the ball
   private isTip = false;     // the swing is a tip: TIP_KEYS instead of SWING_KEYS
+  private aimTurn = 0;       // -1 to 1: how far the shoulders turn toward the held aim, in world x
   private swingSince = 0;    // seconds since it did; negative before
   private readonly swingPoint = new THREE.Vector3();  // where the hand meets the ball, from the feet
   private readonly swingOffset = new THREE.Vector3(); // that place compared with the first pose of the swing
@@ -400,7 +403,8 @@ export class PlayerAnimator {
     setReach.set(this.setHands.x - forward.x * SET.usualForward, 0, this.setHands.z - forward.z * SET.usualForward);
     pose.pelvis.addScaledVector(setReach, SET.shiftPerReach * set);
     const runTwist = stride * (1 - spike);
-    const spikeTwist = SIDES[leadFoot] * spikePose('twist') * spike; // negative yaw turns to the right
+    // Negative yaw turns to the right, toward +x.
+    const spikeTwist = SIDES[leadFoot] * spikePose('twist') * spike - this.aimTurn * AIM_TURN.yaw;
     tilt.copy(this.lean).multiplyScalar(0.5);
     setTiltedYaw(pose.pelvisRotation, tilt, hipYaw - RUN.hipTwist * runTwist + SPIKE_HIP_TWIST * spikeTwist);
 
@@ -560,9 +564,13 @@ export class PlayerAnimator {
   }
 
   /** Follows the clock of the approach and jump, and lets the landing fade into whatever comes next. */
-  private updateSpike({ action, position }: PlayerState, ball: THREE.Vector3, deltaSeconds: number): void {
+  private updateSpike(state: PlayerState, ball: THREE.Vector3, deltaSeconds: number): void {
+    const { action, position } = state;
     const { smoothstep } = THREE.MathUtils;
     this.ballInHand = Math.max(this.ballInHand - deltaSeconds / SERVE_LET_GO_SECONDS, 0);
+    // Follows the aim from takeoff until the hand meets the ball, then lets go.
+    const isAiming = action.kind === 'spike' && secondsSinceTakeoff(action) >= 0 && (action.swing === null || action.swing.elapsed < action.swing.contactAt);
+    this.aimTurn += ((isAiming ? aimOf(state) : 0) - this.aimTurn) * (1 - Math.exp(-AIM_TURN.rate * deltaSeconds));
     if (action.kind === 'spike' || action.kind === 'serve') {
       if (action.kind === 'spike') {
         this.spikeKeys = SPIKE_KEYS;

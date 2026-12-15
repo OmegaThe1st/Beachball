@@ -4,7 +4,7 @@ import { PlayerState } from '../gameplay/playerState';
 import { perfectSetSpot } from '../gameplay/set';
 import { canStillAttack } from '../gameplay/spike';
 import { BallState } from '../physics/ballState';
-import { SHOT_COLOR } from './attackGuide';
+import { SHOT_COLOR } from './shotMarks';
 import { createFlatMesh } from './flatMesh';
 
 const RING_RADIUS = 0.32;

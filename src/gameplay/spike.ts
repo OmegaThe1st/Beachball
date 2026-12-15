@@ -308,12 +308,11 @@ function launchTip(player: PlayerState, ball: BallState, contact: SpikeContact):
   const { offsetX, alignment, quality, late } = contact;
   const from = ball.position;
   const sign = sideSign(player.half);
-  const aim = aimOf(player);
-  const best = aim === 0 ? { x: from.x, depth: TIP.depth.best } : { x: aim * TIP.angled.x, depth: TIP.angled.depth };
+  const best = tipTarget(player.half, from.x, aimOf(player));
   const to: Point3 = {
     x: best.x + offsetX * TIP.deflection * (1 - alignment),
     y: ball.radius,
-    z: -sign * lerp(TIP.depth.worst, best.depth, quality),
+    z: -sign * lerp(TIP.depth.worst, Math.abs(best.z), quality),
   };
   const apex = from.y + lerp(TIP.rise.worst, TIP.rise.best, quality);
   const velocity = velocityToArrive(from, to, flightSeconds(from.y, apex, to.y));
@@ -329,6 +328,13 @@ export function shotTarget(half: CourtHalf, fromX: number, aim: Aim): { x: numbe
   const sign = sideSign(half);
   if (aim === 0) return { x: fromX, z: -sign * SPIKE.depth };
   return { x: aim * SPIKE.angled.x, z: -sign * SPIKE.angled.depth };
+}
+
+/** Where a clean tip made at `fromX` comes down on the other side. */
+export function tipTarget(half: CourtHalf, fromX: number, aim: Aim): { x: number; z: number } {
+  const sign = sideSign(half);
+  if (aim === 0) return { x: fromX, z: -sign * TIP.depth.best };
+  return { x: aim * TIP.angled.x, z: -sign * TIP.angled.depth };
 }
 
 /** Where along the net a set on its way can be spiked, in world x, or null if no set is coming down. */
@@ -348,7 +354,7 @@ export function usefulAims(fromX: number): Aim[] {
  * Where the shot goes: toward the sideline at -x, straight, or toward the one at +x. Read at the moment of
  * contact, from the direction being held: a spiker in the air has no other use for it.
  */
-function aimOf({ commands }: PlayerState): Aim {
+export function aimOf({ commands }: PlayerState): Aim {
   if (Math.abs(commands.moveX) < 0.5) return 0;
   return commands.moveX > 0 ? 1 : -1;
 }
@@ -447,4 +453,10 @@ function takeoffSpot(player: PlayerState, choice: SetChoice): THREE.Vector3 {
     0,
     sign * (SET.target.netDistance + SPIKE.jump.forwardSpeed * SECONDS_TO_PEAK) - z,
   );
+}
+
+/** Where along the net a spike hit at `fromX` passes over it on the way to its target. */
+export function crossingX(fromX: number, target: { x: number; z: number }): number {
+  const { netDistance } = SET.target;
+  return lerp(fromX, target.x, netDistance / (netDistance + Math.abs(target.z)));
 }
