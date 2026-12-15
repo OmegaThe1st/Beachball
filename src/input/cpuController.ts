@@ -5,10 +5,12 @@ import { isBlockTime } from '../gameplay/block';
 import { steerCelebration } from '../gameplay/celebration';
 import { steerWalkBack } from '../gameplay/walkBack';
 import { divePlatformAt } from '../gameplay/dive';
+import { Habits, weightedIndex } from '../gameplay/habits';
 import { homeOf } from '../gameplay/match';
 import { PlayerState, ServeAction, SetChoice, SpikeAction, canTouch, isThirdTouchNext, sideSign } from '../gameplay/playerState';
 import { perfectSetSpot } from '../gameplay/set';
 import {
+  Aim,
   SECONDS_TO_PEAK,
   approachStart,
   availableSet,
@@ -40,6 +42,8 @@ export class CpuController {
   serveX: number | null = null;
   /** Serves without its usual error, so every serve is a perfect one. */
   servesPerfectly = false;
+  /** What it has learned about one person's attacks, or null to read every attack fresh. */
+  habits: Habits | null = null;
 
   private planned: { pass: BallTouch; position: SetPosition; tempo: SetTempo } | null = null;
   private serving: { action: ServeAction; x: number; wait: number } | null = null;
@@ -150,7 +154,21 @@ export class CpuController {
   private isStillReacting(): boolean {
     const touch = this.ball.lastTouch;
     if (touch?.kind !== 'spike' && touch?.kind !== 'block') return false;
-    return this.sinceTouch < this.skill.reactionSeconds[touch.isTip ? 'tip' : touch.kind];
+    const { reactionSeconds, adapt } = this.skill;
+    let seconds = reactionSeconds[touch.isTip ? 'tip' : touch.kind];
+    // Against someone who tips a lot, a tip is less of a surprise.
+    if (touch.isTip && this.habits !== null && touch.by === this.habits.of) {
+      seconds = THREE.MathUtils.lerp(seconds, reactionSeconds.spike, adapt * this.habits.tipShare());
+    }
+    return this.sinceTouch < seconds;
+  }
+
+  /** How likely each aim is for the attack off this set: even, unless it is the attack of someone it has learned about. */
+  private aimWeights(set: BallTouch, x: number, aims: readonly Aim[]): number[] {
+    const { habits } = this;
+    // The person attacks the set unless they made it.
+    if (habits === null || set.half !== habits.of.half || set.by === habits.of) return aims.map(() => 1 / aims.length);
+    return habits.aimWeights(x, aims, this.skill.adapt);
   }
 
   /** Waits at the net during the other team's pass, then lines up with one of the shots and jumps with the spiker. */
@@ -182,7 +200,7 @@ export class CpuController {
     if (x === null || untilHit === null) return spot; // not set yet, or too late: a loaded jump goes off now
 
     const aims = usefulAims(x);
-    const aim = aims[Math.floor(guess * aims.length)];
+    const aim = aims[weightedIndex(this.aimWeights(touch, x, aims), guess)];
     const side = HALF_WIDTH - PLAYER_RADIUS;
     spot.x = THREE.MathUtils.clamp(crossingX(x, shotTarget(touch.half, x, aim)) + errorX, -side, side);
 
@@ -227,10 +245,10 @@ export class CpuController {
     }
     const { guess, errorX, errorZ, spot } = this.defense;
     const shots = this.shotsToCover(touch, x);
-    const guessed = shots[Math.min(Math.floor(guess * shots.length), shots.length - 1)];
+    const weights = this.aimWeights(touch, x, shots.map(({ aim }) => aim));
     spot.set(0, 0, 0);
-    for (const shot of shots) spot.add(shot);
-    spot.divideScalar(shots.length).lerp(guessed, CPU.defense.commit);
+    shots.forEach((shot, i) => spot.addScaledVector(shot.spot, weights[i]));
+    spot.lerp(shots[weightedIndex(weights, guess)].spot, CPU.defense.commit);
     // Off by the error, but never further than a player may go.
     const sign = sideSign(this.player.half);
     const { clamp } = THREE.MathUtils;
@@ -240,17 +258,17 @@ export class CpuController {
   }
 
   /** The shots that are this player's, from left to right. A blocker takes some away, otherwise the two share the court. */
-  private shotsToCover(set: BallTouch, x: number): THREE.Vector3[] {
+  private shotsToCover(set: BallTouch, x: number): { aim: Aim; spot: THREE.Vector3 }[] {
     const { player } = this;
     const { teammate } = player;
     const shots = usefulAims(x)
-      .map((aim) => shotTarget(set.half, x, aim))
-      .map((target) => new THREE.Vector3(target.x, 0, target.z))
-      .sort((a, b) => a.x - b.x);
+      .map((aim) => ({ aim, target: shotTarget(set.half, x, aim) }))
+      .map(({ aim, target }) => ({ aim, spot: new THREE.Vector3(target.x, 0, target.z) }))
+      .sort((a, b) => a.spot.x - b.spot.x);
     if (teammate === null) return shots;
 
     if (this.isTeammateAtNet()) {
-      const open = shots.filter((shot) => Math.abs(crossingX(x, shot) - teammate.position.x) > BLOCK.maxReach);
+      const open = shots.filter(({ spot }) => Math.abs(crossingX(x, spot) - teammate.position.x) > BLOCK.maxReach);
       return open.length > 0 ? open : shots;
     }
     const half = Math.ceil(shots.length / 2); // three shots: both lean toward the middle one

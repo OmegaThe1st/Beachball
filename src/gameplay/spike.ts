@@ -321,7 +321,7 @@ function launchTip(player: PlayerState, ball: BallState, contact: SpikeContact):
 }
 
 /** The way a shot goes in world x: toward the sideline at -x, straight, or toward the one at +x. */
-type Aim = -1 | 0 | 1;
+export type Aim = -1 | 0 | 1;
 
 /** Where a clean spike hit at `fromX` comes down on the other side. */
 export function shotTarget(half: CourtHalf, fromX: number, aim: Aim): { x: number; z: number } {

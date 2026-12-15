@@ -10,9 +10,11 @@ import { HumanController } from './input/humanController';
 import { CpuController } from './input/cpuController';
 import { CPU, CPU_SKILL } from './gameplay/actionConfig';
 import { isLandingDive } from './gameplay/dive';
+import { Habits } from './gameplay/habits';
 import { Match } from './gameplay/match';
 import { updatePlayerActions } from './gameplay/playerActions';
 import { ContactEvent, PlayerState, createPlayerState, setRole } from './gameplay/playerState';
+import { aimOf } from './gameplay/spike';
 import { updatePlayerMovement } from './systems/playerMovement';
 import { updatePlayerFacing } from './systems/playerFacing';
 import { separateTeammates } from './systems/playerSeparation';
@@ -36,6 +38,7 @@ import { installBallDebug } from './debug/ballDebug';
 import { installPlayerDebug } from './debug/playerDebug';
 import { installSpikeDebug } from './debug/spikeDebug';
 import { installViewDebug } from './debug/viewDebug';
+import { installHabitsDebug } from './debug/habitsDebug';
 import { BALL_RADIUS, COLORS } from './world/constants';
 
 const container = document.getElementById('app');
@@ -119,11 +122,16 @@ const humanController = new HumanController(human, input, ballState);
 const cpuController = new CpuController(teammate, ballState, [opponent, opponentSetter]);
 const opponentController = new CpuController(opponent, ballState, [human, teammate]);
 const opponentSetterController = new CpuController(opponentSetter, ballState, [human, teammate]);
+// The opponents learn where the human likes to attack. The CPUs do not study each other.
+const habits = new Habits(human);
+opponentController.habits = habits;
+opponentSetterController.habits = habits;
 
 installBallDebug(ballState, clock, opponent, opponentController); // temporary test controls
 installPlayerDebug(human, clock, ballState); // temporary readout
 installSpikeDebug(human, [cpuController, opponentSetterController], ballState); // temporary choice of practice sets
 const viewDebug = installViewDebug(gameCamera.camera); // temporary camera comparison
+installHabitsDebug(habits); // temporary readout
 
 // The start, pause and result screens. The mode is null on the start screen, where everyone just stands ready.
 let mode: GameMode | null = null;
@@ -144,6 +152,7 @@ function switchMode(newMode: GameMode | null): void {
   keyHints.setVisible(mode === 'match');
   scoreboard.setVisible(mode === 'match');
   match.restart();
+  habits.reset();
 }
 
 // Resize: update the renderer and the camera's shape so nothing stretches.
@@ -181,6 +190,9 @@ startGameLoop(
     for (const { state } of players) {
       const contact = updatePlayerActions(state, ballState, deltaSeconds);
       if (contact) showContact(state, contact);
+      if (contact && state === habits.of && (contact.kind === 'spike' || contact.kind === 'tip')) {
+        habits.record(contact.position.x, aimOf(state), contact.kind === 'tip');
+      }
       if (contact && ['spike', 'tip', 'serve', 'block'].includes(contact.kind)) isHit = true;
       updatePlayerMovement(state, deltaSeconds);
       if (isLandingDive(state, deltaSeconds)) {

@@ -365,6 +365,9 @@ export interface CpuSkill {
   swingError: number;
   shotSense: number; // how often it picks the most open shot, spike or tip, rather than a random spike
   serveError: number;
+  // 0..1: how much it trusts what it has learned about the human's attacks (HABITS): where the blocker and the
+  // defenders expect the spike, and how quickly a tip is read once tips are common.
+  adapt: number;
 }
 
 /** The opponents play at the chosen difficulty. The human's teammate is always medium. */
@@ -379,6 +382,7 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
     swingError: 0.13,
     shotSense: 0.2,
     serveError: 0.13,
+    adapt: 0.25,
   },
   medium: {
     reactionSeconds: { spike: 0.25, tip: 0.52, block: 0.28 },
@@ -390,6 +394,7 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
     swingError: 0.07,
     shotSense: 0.5,
     serveError: 0.1, // about 1 in 12 goes into the net
+    adapt: 0.5,
   },
   hard: {
     reactionSeconds: { spike: 0.18, tip: 0.5, block: 0.2 },
@@ -401,6 +406,7 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
     swingError: 0.03,
     shotSense: 0.8,
     serveError: 0.07,
+    adapt: 0.8,
   },
 };
 
@@ -452,4 +458,10 @@ export const CPU = {
     maxX: 2.8,          // a spot is picked up to this far from the middle
     holdSeconds: 1,     // at least this long with the ball in hand, so everyone can get ready
   },
+} as const;
+
+/** What the opponents remember about the human's attacks during a match. See Habits. */
+export const HABITS = {
+  memory: 0.85, // each new attack makes the older ones count this much less, so a change of habit is noticed
+  prior: 1.5,   // pretend attacks per aim before anything is seen, so a couple of attacks are not a habit yet
 } as const;
