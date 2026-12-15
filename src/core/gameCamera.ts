@@ -7,6 +7,8 @@ const PITCH_DEG = 31;          // how far the camera looks down
 const FIELD_OF_VIEW_DEG = 36;  // vertical. Smaller = flatter, more zoomed-in perspective
 const FOLLOW_SIDEWAYS = 0.45;  // share of the player's sideways movement the camera follows
 const FOLLOW_RATE = 8;         // higher = the camera arrives sooner; it always starts and stops softly
+const FOCUS_RATE = 4;          // slower, for zooming in on a focus and back out of it
+const FOCUS_EASE_SECONDS = 1;  // after a focus ends, the camera keeps the slow rate this long
 
 // Everything that has to stay on screen must fit inside this share of it (1 = right to the edge).
 const SAFE_AREA = { x: 0.9, y: 0.92 };
@@ -34,6 +36,13 @@ export class GameCamera {
   private readonly push = new THREE.Vector3();
   private readonly mustSee = [0, 1, 2, 3, 4].map(() => new THREE.Vector3());
   private isPlaced = false;
+  private sinceFocus = Infinity;
+
+  /**
+   * Something to zoom in on, or null for the usual view. The angle stays the same: the camera only comes closer,
+   * until a sphere of `radius` around `point` fills the view.
+   */
+  focus: { point: THREE.Vector3; radius: number } | null = null;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW_DEG, aspect, 0.5, 200);
@@ -49,10 +58,14 @@ export class GameCamera {
   }
 
   update(player: PlayerState, ball: BallState, deltaSeconds: number): void {
-    this.collectMustSee(player, ball);
-    this.frame(player.position.x * FOLLOW_SIDEWAYS);
+    const { focus } = this;
+    this.sinceFocus = focus ? 0 : this.sinceFocus + deltaSeconds;
+    if (focus) this.collectFocus(focus.point, focus.radius);
+    else this.collectMustSee(player, ball);
+    this.frame(focus ? focus.point.x : player.position.x * FOLLOW_SIDEWAYS);
 
-    if (this.isPlaced) this.glideToWanted(deltaSeconds);
+    const rate = this.sinceFocus < FOCUS_EASE_SECONDS ? FOCUS_RATE : FOLLOW_RATE;
+    if (this.isPlaced) this.glideToWanted(deltaSeconds, rate);
     else this.camera.position.copy(this.wanted);
     this.isPlaced = true;
   }
@@ -62,15 +75,25 @@ export class GameCamera {
    * exact solution, so it behaves the same at any frame rate:
    *   offset(t) = (offset + push * t) * e^(-rate * t),  where push = velocity + rate * offset
    */
-  private glideToWanted(deltaSeconds: number): void {
+  private glideToWanted(deltaSeconds: number, rate: number): void {
     const { offset, push, velocity } = this;
-    const fade = Math.exp(-FOLLOW_RATE * deltaSeconds);
+    const fade = Math.exp(-rate * deltaSeconds);
     offset.subVectors(this.camera.position, this.wanted);
-    push.copy(velocity).addScaledVector(offset, FOLLOW_RATE);
+    push.copy(velocity).addScaledVector(offset, rate);
 
     offset.addScaledVector(push, deltaSeconds).multiplyScalar(fade);
-    velocity.copy(push).multiplyScalar(fade).addScaledVector(offset, -FOLLOW_RATE);
+    velocity.copy(push).multiplyScalar(fade).addScaledVector(offset, -rate);
     this.camera.position.copy(this.wanted).add(offset);
+  }
+
+  /** The focus and four points around it, across and up the view. */
+  private collectFocus(point: THREE.Vector3, radius: number): void {
+    const [center, left, right, low, high] = this.mustSee;
+    center.copy(point);
+    left.copy(point).addScaledVector(this.right, -radius);
+    right.copy(point).addScaledVector(this.right, radius);
+    low.copy(point).addScaledVector(this.up, -radius);
+    high.copy(point).addScaledVector(this.up, radius);
   }
 
   private collectMustSee(player: PlayerState, ball: BallState): void {

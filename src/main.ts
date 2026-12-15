@@ -12,6 +12,7 @@ import { CPU, CPU_SKILL } from './gameplay/actionConfig';
 import { isLandingDive } from './gameplay/dive';
 import { Habits } from './gameplay/habits';
 import { Match } from './gameplay/match';
+import { Tutorial } from './gameplay/tutorial';
 import { updatePlayerActions } from './gameplay/playerActions';
 import { ContactEvent, PlayerState, createPlayerState, setRole } from './gameplay/playerState';
 import { aimOf } from './gameplay/spike';
@@ -23,6 +24,7 @@ import { GameSounds } from './audio/gameSounds';
 import { AttackGuide } from './effects/attackGuide';
 import { ContactEffects } from './effects/contactEffects';
 import { LandingMarker } from './effects/landingMarker';
+import { TutorialMarker } from './effects/tutorialMarker';
 import { ChoiceLabel } from './ui/choiceLabel';
 import { ContactPopup } from './ui/contactPopup';
 import { KeyHints } from './ui/keyHints';
@@ -30,6 +32,7 @@ import { GameMode, Menu } from './ui/menu';
 import { createMatchSummary } from './ui/matchSummary';
 import { Scoreboard, TEAMS } from './ui/scoreboard';
 import { SetChoicePanel } from './ui/setChoicePanel';
+import { SKIP_KEY, TutorialPanel } from './ui/tutorialPanel';
 import { createSoundControl } from './ui/soundControl';
 import { createBallState } from './physics/ballState';
 import { stepBall } from './physics/ballPhysics';
@@ -83,7 +86,9 @@ const choiceLabel = new ChoiceLabel(container);
 const setChoicePanel = new SetChoicePanel();
 const scoreboard = new Scoreboard();
 const sounds = new GameSounds();
-scene.add(ballVisual.object, landingMarker.object, attackGuide.object, contactEffects.object);
+const tutorialMarker = new TutorialMarker();
+const tutorialPanel = new TutorialPanel();
+scene.add(ballVisual.object, landingMarker.object, attackGuide.object, contactEffects.object, tutorialMarker.object);
 
 /** Everything the player sees, hears and feels when the ball is hit. Cleaner contacts hit harder; a set is soft. */
 function showContact(player: PlayerState, contact: ContactEvent): void {
@@ -120,6 +125,7 @@ function showContact(player: PlayerState, contact: ContactEvent): void {
 const input = new KeyboardInput();
 const humanController = new HumanController(human, input, ballState);
 const cpuController = new CpuController(teammate, ballState, [opponent, opponentSetter]);
+const humanCpu = new CpuController(human, ballState, [opponent, opponentSetter]); // plays for the human in the tutorial's demo
 const opponentController = new CpuController(opponent, ballState, [human, teammate]);
 const opponentSetterController = new CpuController(opponentSetter, ballState, [human, teammate]);
 // The opponents learn where the human likes to attack. The CPUs do not study each other.
@@ -135,21 +141,25 @@ installHabitsDebug(habits); // temporary readout
 
 // The start, pause and result screens. The mode is null on the start screen, where everyone just stands ready.
 let mode: GameMode | null = null;
+const tutorial = new Tutorial({ human, teammate, opponents: [opponent, opponentSetter], ball: ballState }, clock);
 const keyHints = new KeyHints(human, humanController);
 const menu = new Menu({
-  start(newMode, role, difficulty) {
+  start(newMode, role, difficulty, lesson) {
     setRole(human, role);
     setRole(teammate, role === 'setter' ? 'spiker' : 'setter');
     for (const controller of [opponentController, opponentSetterController]) controller.skill = CPU_SKILL[difficulty];
     switchMode(newMode);
+    if (newMode === 'tutorial') tutorial.start(lesson.index, lesson.onlyOne);
   },
   quit: () => switchMode(null),
 }, createSoundControl(sounds));
 
 function switchMode(newMode: GameMode | null): void {
+  if (mode === 'tutorial') tutorial.stop();
   mode = newMode;
   setDebugActive(mode === 'practice');
-  keyHints.setVisible(mode === 'match');
+  attackGuide.showServeTiming = mode === 'tutorial';
+  keyHints.setVisible(mode === 'match' || mode === 'tutorial');
   scoreboard.setVisible(mode === 'match');
   match.restart();
   habits.reset();
@@ -174,22 +184,44 @@ startGameLoop(
     // Order matters: controllers write commands, then players act on them, then the ball moves,
     // and the visuals copy the result.
     if (mode === 'match') match.update(deltaSeconds); // in practice the debug keys bring the next ball
+    if (mode === 'tutorial') {
+      if (input.justPressed(SKIP_KEY)) tutorial.skip();
+      // Space first lets the coach finish the sentence, then turns the page.
+      if (input.justPressed('Space')) {
+        if (tutorialPanel.isTyping) tutorialPanel.finishTyping();
+        else tutorial.nextPage();
+      }
+      tutorial.update(deltaSeconds);
+      if (tutorial.isFinished) {
+        if (tutorial.isFullRun) menu.markTutorialDone();
+        switchMode(null);
+        menu.showTitle();
+      }
+    }
     if (mode === 'match' && match.isOver && match.winner && !menu.isOpen) {
       menu.showResult(
         `${TEAMS[match.winner].name} wins ${match.score.human} - ${match.score.ai}`,
         createMatchSummary(match.stats, human, [human, teammate], [opponent, opponentSetter]),
       );
     }
-    if (mode !== null) {
-      humanController.update();
+    const isDemo = mode === 'tutorial' && tutorial.isDemo;
+    if (isDemo) humanCpu.update(deltaSeconds);
+    else if (mode !== null) humanController.update();
+    if (mode === 'match' || mode === 'practice' || isDemo) {
+      // In the tutorial the lessons place the CPU players and feed the balls.
       cpuController.update(deltaSeconds);
-      opponentController.update(deltaSeconds);
-      opponentSetterController.update(deltaSeconds);
+      if (tutorial.isRedWaiting && mode === 'tutorial') {
+        for (const { commands } of [opponent, opponentSetter]) commands.moveX = commands.moveZ = 0;
+      } else {
+        opponentController.update(deltaSeconds);
+        opponentSetterController.update(deltaSeconds);
+      }
     }
     let isHit = false;
     for (const { state } of players) {
       const contact = updatePlayerActions(state, ballState, deltaSeconds);
       if (contact) showContact(state, contact);
+      if (contact && mode === 'tutorial') tutorial.onContact(state, contact);
       if (contact && state === habits.of && (contact.kind === 'spike' || contact.kind === 'tip')) {
         habits.record(contact.position.x, aimOf(state), contact.kind === 'tip');
       }
@@ -213,12 +245,15 @@ startGameLoop(
     sounds.updateBall(ballState);
     ballVisual.update(ballState, deltaSeconds);
     landingMarker.update(ballState, human, deltaSeconds);
+    gameCamera.focus = mode === 'tutorial' ? tutorial.focus : null;
     gameCamera.update(human, ballState, deltaSeconds);
     attackGuide.update(human, ballState, viewDebug.activeCamera(), deltaSeconds);
     contactEffects.update(gameCamera.camera, deltaSeconds);
     contactPopup.update(gameCamera.camera, deltaSeconds);
     choiceLabel.update(human, ballState, gameCamera.camera);
     setChoicePanel.update(human, deltaSeconds);
+    tutorialMarker.update(mode === 'tutorial' ? tutorial : null);
+    tutorialPanel.update(mode === 'tutorial' ? tutorial : null, realDeltaSeconds);
     scoreboard.update(match);
     // The crowd cheers after a point, and again while a set point is about to be served.
     const isExpectant = match.setPoint !== null && match.isWaiting;

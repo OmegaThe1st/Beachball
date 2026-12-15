@@ -184,7 +184,7 @@ function isWon(points: number, theirs: number): boolean {
 }
 
 /** In: a point against the half it landed on. Out: a point against whoever touched it last, blockers included. */
-function judgeRally({ landing, lastTouch }: BallState): Point | null {
+export function judgeRally({ landing, lastTouch }: BallState): Point | null {
   if (landing === null || lastTouch === null) return null;
   const loser = landing.inBounds ? landing.half : lastTouch.half;
   const winner = loser === 'human' ? 'ai' : 'human';

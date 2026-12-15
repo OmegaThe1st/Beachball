@@ -466,3 +466,18 @@ export const HABITS = {
   memory: 0.85, // each new attack makes the older ones count this much less, so a change of habit is noticed
   prior: 1.5,   // pretend attacks per aim before anything is seen, so a couple of attacks are not a habit yet
 } as const;
+
+/** The tutorial's lessons. See Tutorial. */
+export const TUTORIAL = {
+  slowTimeScale: 0.6, // fast lessons are done once at this speed first
+  targetRadius: 0.6,  // m: how close to a ring on the sand counts as there
+  successSeconds: 1.6, // real seconds a success is shown before going on
+  failSeconds: 2.2,    // real seconds the reason for a failure is shown before the same ball comes again
+  demoTimeScale: 0.7,  // the rally in the basics is a little slow...
+  demoFreezeSeconds: 1.6, // ...and stops this long (real seconds) on each touch and on the point, to read the caption
+  pointSeconds: 1,     // game seconds the point of that rally is shown before the rules
+  zoom: {
+    serveHeight: 2.2,  // m: the serve zoom centers on the server at this height, so the whole toss shows
+    serveRadius: 2.2,
+  },
+} as const;

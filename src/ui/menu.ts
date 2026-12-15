@@ -1,13 +1,26 @@
 import { DIFFICULTIES, Difficulty } from '../gameplay/actionConfig';
 import { PlayerRole } from '../gameplay/playerState';
+import { LESSONS } from '../gameplay/tutorial';
 
-/** match: just the game. practice: the same game with the debug tools, no score and no automatic next serve. */
-export type GameMode = 'match' | 'practice';
+/**
+ * match: just the game. practice: the same game with the debug tools, no score and no automatic next serve.
+ * tutorial: lessons that feed the balls and say what to do.
+ */
+export type GameMode = 'match' | 'practice' | 'tutorial';
+
+/** Where the tutorial begins, and whether it stops after that one lesson. */
+export interface LessonChoice {
+  index: number;
+  onlyOne: boolean;
+}
 
 interface MenuActions {
-  start(mode: GameMode, role: PlayerRole, difficulty: Difficulty): void;
+  start(mode: GameMode, role: PlayerRole, difficulty: Difficulty, lesson: LessonChoice): void;
   quit(): void;
 }
+
+/** Set once the whole tutorial has been run, which unlocks its single lessons. */
+const TUTORIAL_DONE_KEY = 'beachball.tutorialDone';
 
 const CSS = `
 .menu { position:fixed; inset:0; z-index:10; display:flex; align-items:center; justify-content:center;
@@ -26,6 +39,17 @@ const CSS = `
 .menu-choice { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:8px; margin:0 0 8px; padding:0; border:0; }
 .menu-choice legend { padding:0 0 6px; font-size:13px; opacity:0.8; }
 .menu-choice button { padding-inline:8px; }
+/* The tutorial's menu: the card flies from the middle to a wide bar at the top, so the court shows below it. */
+.menu:has(.menu-bar) { background:rgba(16,24,40,0.15); }
+.menu-card.menu-bar { position:fixed; left:50%; top:16px; transform:translateX(-50%); width:min(920px,96vw);
+  display:flex; align-items:center; gap:10px; padding:14px 18px; animation:menu-to-top .55s ease-in-out; }
+@keyframes menu-to-top { from { top:50%; transform:translate(-50%,-50%); width:340px; min-height:320px; } }
+.menu-bar > * { animation:menu-fade .3s .45s both; }
+@keyframes menu-fade { from { opacity:0; } }
+.menu-bar h1 { margin:0 8px 0 0; font-size:24px; }
+.menu-bar button { white-space:nowrap; }
+.menu-lessons { display:flex; flex:1; gap:8px; }
+.menu-lessons[hidden], .menu-bar .menu-sound { display:none; }
 .menu-sound { display:flex; align-items:center; gap:14px; margin-top:4px; }
 .menu-sound button { flex:none; width:104px; padding:9px 0; font-size:13px; }
 .menu-sound input { flex:1; min-width:0; accent-color:#ffe066; }
@@ -42,6 +66,12 @@ export class Menu {
   private readonly result: HTMLElement;
   private readonly resultText: HTMLElement;
   private readonly resultDetails = document.createElement('div');
+  private readonly lessons: HTMLElement;
+  private readonly tutorialButton: HTMLButtonElement;
+  private readonly playButton: HTMLButtonElement;
+  private readonly lessonList = document.createElement('div');
+  private isTutorialDone = readTutorialDone();
+  private lesson: LessonChoice = { index: 0, onlyOne: false };
   private role: PlayerRole = 'setter';
   private difficulty: Difficulty = 'medium';
   private mode: GameMode = 'match';
@@ -61,7 +91,25 @@ export class Menu {
     const play = button('Play', () => this.start('match'), 'First to 11, with a CPU teammate');
     const resume = button('Resume', () => this.close());
     play.className = resume.className = 'primary';
-    this.title = card('Beachball', roles, difficulties, play, button('Practice', () => this.start('practice'), 'With all the testing tools'));
+    this.playButton = play;
+    this.tutorialButton = button('Tutorial', () => this.open(this.lessons), 'A coach shows you the game');
+    this.title = card(
+      'Beachball',
+      roles,
+      difficulties,
+      play,
+      this.tutorialButton,
+      button('Practice', () => this.start('practice'), 'With all the testing tools'),
+    );
+    // Single lessons only show once the whole tutorial has been run.
+    const startHere = button('Start here', () => this.startLesson({ index: 0, onlyOne: false }));
+    startHere.className = 'primary';
+    const list = this.lessonList;
+    list.className = 'menu-lessons';
+    list.append(...LESSONS.map(({ name }, index) => button(name, () => this.startLesson({ index, onlyOne: true }))));
+    this.lessons = card('Tutorial', startHere, list, button('Back', () => this.open(this.title)));
+    this.lessons.classList.add('menu-bar');
+    this.showTutorialState();
     this.pause = card(
       'Paused',
       resume,
@@ -106,9 +154,37 @@ export class Menu {
     return !this.element.hidden;
   }
 
+  /** The whole tutorial has been run once: from now on its lessons can be picked one by one. */
+  markTutorialDone(): void {
+    this.isTutorialDone = true;
+    try {
+      localStorage.setItem(TUTORIAL_DONE_KEY, '1');
+    } catch {
+      // Storage may be blocked; then it is only remembered until the page is closed.
+    }
+    this.showTutorialState();
+  }
+
+  /** Before the first full run the tutorial is the suggested start, and it has no single lessons yet. */
+  private showTutorialState(): void {
+    this.lessonList.hidden = !this.isTutorialDone;
+    this.tutorialButton.className = this.isTutorialDone ? '' : 'primary';
+    this.playButton.className = this.isTutorialDone ? 'primary' : '';
+  }
+
+  /** Back to the start screen, for example when the tutorial is over. */
+  showTitle(): void {
+    this.open(this.title);
+  }
+
+  private startLesson(lesson: LessonChoice): void {
+    this.lesson = lesson;
+    this.start('tutorial');
+  }
+
   private start(mode: GameMode): void {
     this.mode = mode;
-    this.actions.start(mode, this.role, this.difficulty);
+    this.actions.start(mode, this.role, this.difficulty, this.lesson);
     this.close();
   }
 
@@ -126,6 +202,15 @@ export class Menu {
 
   private close(): void {
     this.element.hidden = true;
+    (document.activeElement as HTMLElement | null)?.blur(); // so Enter or Space cannot press a hidden button
+  }
+}
+
+function readTutorialDone(): boolean {
+  try {
+    return localStorage.getItem(TUTORIAL_DONE_KEY) === '1';
+  } catch {
+    return false;
   }
 }
 
