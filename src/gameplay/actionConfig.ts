@@ -469,15 +469,43 @@ export const HABITS = {
 
 /** The tutorial's lessons. See Tutorial. */
 export const TUTORIAL = {
-  slowTimeScale: 0.6, // fast lessons are done once at this speed first
+  speedSteps: [0.5, 0.75, 1], // fast lessons need one success at each speed, in order
+  // The CPU's serves in the tutorial: a clean hit a little late, never perfect, so they never float (which
+  // would swerve a random way) and every fed serve and the demo rally go the same way each time.
+  cpuServeLead: 0.04,
+  // Seconds before the serve comes down to dive height: "DIVE!" shows from `from` to `to`. Presses from about 0.4
+  // to 0.28 reach the ball from the lesson's start; the earlier end leaves time to react.
+  diveGo: { from: 0.45, to: 0.27 },
+  servedSpeed: 2,      // m/s toward the player: faster than any toss, so the ball has been served
+  serveWaitSeconds: 3, // game seconds: a red server still holding the ball this long into a try is made to toss
+  moveTargets: { count: 5, minDistance: 3, maxX: 3.2, nearZ: 1.3, farZ: 7.2 }, // m: the rings of the move lesson
+  receiveDepth: 5.6, // m from the net: where the receive lesson starts, as in a real serve receive
+  // A success slows down to slowScale (easing in over easeSeconds). A finished lesson then stays lessonSeconds and
+  // fades to dark in its last fadeSeconds; the next lesson, or the menu, comes up out of the dark as fast.
+  transition: { slowScale: 0.2, easeSeconds: 0.4, lessonSeconds: 1.8, fadeSeconds: 0.5 },
   targetRadius: 0.6,  // m: how close to a ring on the sand counts as there
   successSeconds: 1.6, // real seconds a success is shown before going on
   failSeconds: 2.2,    // real seconds the reason for a failure is shown before the same ball comes again
   demoTimeScale: 0.7,  // the rally in the basics is a little slow...
   demoFreezeSeconds: 1.6, // ...and stops this long (real seconds) on each touch and on the point, to read the caption
   pointSeconds: 1,     // game seconds the point of that rally is shown before the rules
+  dive: { serveX: 1.6, playerX: 2 }, // m from the middle: the dive lesson's serve and the player, on opposite sides
   zoom: {
     serveHeight: 2.2,  // m: the serve zoom centers on the server at this height, so the whole toss shows
     serveRadius: 2.2,
   },
 } as const;
+
+/** The CPU players in the tutorial never miss on purpose, so every fed ball and the demo rally are the same each time. */
+export const TUTORIAL_CPU_SKILL: CpuSkill = {
+  ...CPU_SKILL.medium,
+  readError: 0,
+  floatError: 0,
+  block: { chance: 0, lineUpError: 0, jumpError: 0 },
+  receiveError: 0,
+  diveError: 0,
+  swingError: 0,
+  shotSense: 1,
+  serveError: 0,
+  adapt: 0,
+};

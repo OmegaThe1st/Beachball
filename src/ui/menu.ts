@@ -17,6 +17,7 @@ export interface LessonChoice {
 interface MenuActions {
   start(mode: GameMode, role: PlayerRole, difficulty: Difficulty, lesson: LessonChoice): void;
   quit(): void;
+  skipLesson(): void;
 }
 
 /** Set once the whole tutorial has been run, which unlocks its single lessons. */
@@ -42,10 +43,10 @@ const CSS = `
 /* The tutorial's menu: the card flies from the middle to a wide bar at the top, so the court shows below it. */
 .menu:has(.menu-bar) { background:rgba(16,24,40,0.15); }
 .menu-card.menu-bar { position:fixed; left:50%; top:16px; transform:translateX(-50%); width:min(920px,96vw);
-  display:flex; align-items:center; gap:10px; padding:14px 18px; animation:menu-to-top .55s ease-in-out; }
-@keyframes menu-to-top { from { top:50%; transform:translate(-50%,-50%); width:340px; min-height:320px; } }
-.menu-bar > * { animation:menu-fade .3s .45s both; }
-@keyframes menu-fade { from { opacity:0; } }
+  display:flex; align-items:center; gap:10px; padding:14px 18px; }
+/* An empty card that moves from the last screen's place to the bar's, while the bar itself waits to fade in. */
+.menu-ghost { position:fixed; z-index:11; border-radius:20px; background:rgba(16,24,40,0.88); pointer-events:none;
+  box-shadow:0 12px 40px rgba(0,0,0,0.35); }
 .menu-bar h1 { margin:0 8px 0 0; font-size:24px; }
 .menu-bar button { white-space:nowrap; }
 .menu-lessons { display:flex; flex:1; gap:8px; }
@@ -70,6 +71,11 @@ export class Menu {
   private readonly tutorialButton: HTMLButtonElement;
   private readonly playButton: HTMLButtonElement;
   private readonly lessonList = document.createElement('div');
+  /** Only in the tutorial, and only here, so it cannot be pressed by accident. */
+  private readonly skipButton = button('Skip lesson', () => {
+    this.actions.skipLesson();
+    this.close();
+  });
   private isTutorialDone = readTutorialDone();
   private lesson: LessonChoice = { index: 0, onlyOne: false };
   private role: PlayerRole = 'setter';
@@ -114,6 +120,7 @@ export class Menu {
       'Paused',
       resume,
       button('Restart', () => this.start(this.mode)),
+      this.skipButton,
       button('Main menu', () => this.quit()),
     );
     const again = button('Play again', () => this.start(this.mode));
@@ -194,16 +201,43 @@ export class Menu {
   }
 
   private open(screen: HTMLElement): void {
+    this.skipButton.hidden = this.mode !== 'tutorial';
+    const previous = this.isOpen ? this.element.firstElementChild : null;
+    const from = previous?.getBoundingClientRect() ?? null;
     screen.append(this.soundControl); // there is only one, so it moves along
     this.element.replaceChildren(screen);
     this.element.hidden = false;
     screen.querySelector<HTMLElement>('.primary')?.focus(); // so Enter is enough
+    if (from && screen !== previous) morph(from, screen);
   }
 
   private close(): void {
     this.element.hidden = true;
     (document.activeElement as HTMLElement | null)?.blur(); // so Enter or Space cannot press a hidden button
   }
+}
+
+const MORPH_MS = 420;
+
+/**
+ * Moves an empty card from `from` to where `screen` is, then fades the screen in. Only the empty card changes
+ * size, so nothing inside has to be laid out again on every frame, which keeps it smooth.
+ */
+function morph(from: DOMRect, screen: HTMLElement): void {
+  const to = screen.getBoundingClientRect();
+  if (Math.abs(from.width - to.width) < 2 && Math.abs(from.height - to.height) < 2) return;
+  const ghost = document.createElement('div');
+  ghost.className = 'menu-ghost';
+  document.body.append(ghost);
+  const box = (rect: DOMRect): Keyframe => ({
+    left: `${rect.left}px`,
+    top: `${rect.top}px`,
+    width: `${rect.width}px`,
+    height: `${rect.height}px`,
+  });
+  const easing = 'cubic-bezier(.45,0,.2,1)';
+  ghost.animate([box(from), box(to)], { duration: MORPH_MS, easing, fill: 'forwards' }).onfinish = () => ghost.remove();
+  screen.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, delay: MORPH_MS - 60, fill: 'backwards' });
 }
 
 function readTutorialDone(): boolean {

@@ -6,7 +6,7 @@ const RADIUS = 0.6; // m, the same as TUTORIAL.targetRadius
 const PULSE_SECONDS = 1.5; // the guide pulses this long when a lesson names it
 const PULSE_RATE = 3; // pulses per second
 
-/** The ring on the sand a lesson asks the player to walk to. */
+/** The ring on the sand a lesson asks the player to go to. */
 export class TutorialMarker {
   readonly object = createFlatMesh(new THREE.RingGeometry(RADIUS - 0.08, RADIUS, 48), 0xffe066);
 

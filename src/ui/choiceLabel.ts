@@ -25,9 +25,14 @@ export class ChoiceLabel {
     document.body.appendChild(this.element);
   }
 
-  update(player: PlayerState, ball: BallState, camera: THREE.Camera): void {
+  /** `isShown` false hides it, for tutorial lessons that are not about attacking. */
+  update(player: PlayerState, ball: BallState, camera: THREE.Camera, isShown = true): void {
     // Once the approach has begun, the spiker goes for what was chosen then.
-    const choice = player.action.kind === 'spike' ? player.action : (player.setChoice ?? availableSet(player, ball));
+    const choice = !isShown
+      ? null
+      : player.action.kind === 'spike'
+        ? player.action
+        : (player.setChoice ?? availableSet(player, ball));
     this.element.style.display = choice ? 'grid' : 'none';
     if (!choice) return;
     this.position.textContent = choice.position;

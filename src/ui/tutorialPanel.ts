@@ -1,10 +1,9 @@
 import { COACH_NAME, LESSONS, Tutorial } from '../gameplay/tutorial';
 
-export const SKIP_KEY = 'Enter';
-
 const CHARS_PER_SECOND = 55; // how fast the coach "talks", in real seconds
 const MOUTH_RATE = 16;       // mouth opening and closing while talking, per second
-const CENTER_SECONDS = 1.8;  // real seconds the card stays a square in the middle when the tutorial opens
+const CENTER_SECONDS = 1.1;  // real seconds the card stays a square in the middle when the tutorial opens...
+const TEXT_DELAY_SECONDS = 1.8; // ...and the coach only starts talking once it has flown to the top
 
 const CSS = `
 .tutorial { position:fixed; top:12px; left:50%; transform:translate(-50%,0); z-index:5; pointer-events:none;
@@ -26,7 +25,10 @@ const CSS = `
 .centered .tutorial-bubble { min-height:250px; padding:18px 20px; gap:10px; font-size:17px; }
 .tutorial-bubble::before { content:''; position:absolute; left:-9px; top:30px; border:9px solid transparent;
   border-left:0; border-right-color:rgba(16,24,40,0.82); }
-.tutorial-head { font-size:12px; opacity:0.7; display:flex; justify-content:space-between; }
+.tutorial-head { font-size:12px; display:flex; align-items:center; gap:10px; }
+.tutorial-head > :first-child { opacity:0.7; }
+.tutorial-count { padding:1px 9px; border-radius:999px; background:#ffe066; color:#101828; font-weight:800; }
+.tutorial-speed { padding:1px 9px; border-radius:999px; background:rgba(127,227,255,0.22); color:#bff1ff; font-weight:800; }
 .tutorial-caption { font-weight:800; color:#ffe066; }
 .tutorial-message { font-weight:800; color:#ff9b8a; }
 .tutorial-message.success { color:#8ef0a8; }
@@ -105,24 +107,25 @@ export class TutorialPanel {
     this.updateHead(tutorial);
 
     const { message, isSuccess, caption, pages } = tutorial;
-    const wanted: [string, string | null][] = [
-      ['tutorial-text', tutorial.text],
-      ['tutorial-caption', caption],
-      [`tutorial-message${isSuccess ? ' success' : ''}`, message],
-      ['tutorial-next', pages !== null ? '[Space] next' : null],
+    // [line, its style, its text or null]. Every line has its own name, so no two can replace each other.
+    const wanted: [string, string, string | null][] = [
+      ['text', 'tutorial-text', tutorial.text],
+      ['caption', 'tutorial-caption', caption],
+      ['message', `tutorial-message${isSuccess ? ' success' : ''}`, message],
+      ['next', 'tutorial-next', pages !== null ? '[Space] next' : null],
     ];
     const changed: HTMLElement[] = [];
-    for (const [kind, text] of wanted) {
+    for (const [kind, className, text] of wanted) {
       const line = this.lines.get(kind);
       if (text === null) {
         if (line) this.lines.delete(kind);
         continue;
       }
-      if (line?.text === text) continue;
+      if (line?.text === text && line.element.className === className) continue;
       const element = withKeys(text);
-      element.className = kind;
+      element.className = className;
       this.lines.set(kind, { text, element });
-      if (kind !== 'tutorial-next') changed.push(element);
+      if (kind !== 'next') changed.push(element);
     }
     if (changed.length > 0 || this.bubble.childElementCount !== this.lines.size + 1) {
       const order = wanted.map(([kind]) => this.lines.get(kind)?.element).filter((each) => each !== undefined);
@@ -130,21 +133,26 @@ export class TutorialPanel {
     }
     if (changed.length > 0) this.typer.start(changed);
 
-    this.typer.update(realDeltaSeconds);
-    this.talkTime = this.typer.isTyping ? this.talkTime + realDeltaSeconds : 0;
-    const open = this.typer.isTyping ? Math.abs(Math.sin(Math.PI * MOUTH_RATE * this.talkTime * 0.5)) : 0;
+    if (this.shownFor >= TEXT_DELAY_SECONDS) this.typer.update(realDeltaSeconds);
+    // Only while words appear: not while the card is still flying in.
+    const isTalking = this.typer.isTyping && this.shownFor >= TEXT_DELAY_SECONDS;
+    this.talkTime = isTalking ? this.talkTime + realDeltaSeconds : 0;
+    const open = isTalking ? Math.abs(Math.sin(Math.PI * MOUTH_RATE * this.talkTime * 0.5)) : 0;
     this.mouth.setAttribute('ry', (1.4 + 2.8 * open).toFixed(2));
   }
 
-  private updateHead({ lessonIndex, lesson, isSlow, pages }: Tutorial): void {
-    const slow = isSlow && pages === null;
-    const key = [lessonIndex, slow].join();
+  /** The lesson, how many successes it still needs, and the speed of this try. */
+  private updateHead({ lessonIndex, lesson, pages, successes, goal, speed }: Tutorial): void {
+    const isPlaying = pages === null;
+    const key = [lessonIndex, isPlaying, successes, goal, speed].join();
     if (key === this.headShown) return;
     this.headShown = key;
-    this.head.replaceChildren(
-      `${lessonIndex + 1} / ${LESSONS.length} · ${lesson.name}${slow ? ' · slow motion' : ''}`,
-      withKeys(`[${SKIP_KEY}] skip`),
-    );
+    const name = document.createElement('span');
+    name.textContent = `Lesson ${lessonIndex + 1} of ${LESSONS.length} · ${lesson.name}`;
+    const parts: (HTMLElement | string)[] = [name];
+    if (isPlaying && goal > 1) parts.push(pill('tutorial-count', `${Math.min(successes, goal)} / ${goal}`));
+    if (isPlaying && speed < 1) parts.push(pill('tutorial-speed', `Speed ${Math.round(speed * 100)}%`));
+    this.head.replaceChildren(...parts);
   }
 }
 
@@ -200,6 +208,13 @@ class Typer {
 
 function sizeOf({ full, key }: { full: string; key: HTMLElement | null }): number {
   return key ? 1 : full.length;
+}
+
+function pill(className: string, text: string): HTMLElement {
+  const element = document.createElement('span');
+  element.className = className;
+  element.textContent = text;
+  return element;
 }
 
 /** Text in which `[J]` becomes a key cap. */

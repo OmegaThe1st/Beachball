@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SERVE, SPIKE } from '../gameplay/actionConfig';
+import { RECEIVE, SERVE, SPIKE } from '../gameplay/actionConfig';
 import { secondsToFallTo } from '../gameplay/ballPrediction';
 import { PlayerState, ServeAction, SpikeAction, dutyOf } from '../gameplay/playerState';
 import {
@@ -32,8 +32,10 @@ const BALL_RING_SIZE = 1.5;     // of the ball's radius, when closed
  */
 export class AttackGuide {
   readonly object = new THREE.Group();
-  /** Also a ring for the serve's hit. Only the tutorial turns it on, so a perfect serve stays hard in a match. */
-  showServeTiming = false;
+  /** Also rings for the serve's hit and the receive. Only the tutorial turns them on, so a match stays hard. */
+  showTutorialTiming = false;
+  /** The attack's own guides: where to start the approach, the hit's ring, the other team's shots. */
+  showAttack = true;
 
   private readonly spot = createFlatMesh(new THREE.RingGeometry(SPOT_RADIUS * 0.82, SPOT_RADIUS, 40));
   private readonly approachRing = createFlatMesh(new THREE.RingGeometry(SPOT_RADIUS * 0.93, SPOT_RADIUS, 40));
@@ -42,6 +44,8 @@ export class AttackGuide {
     new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, depthTest: false }),
   );
   private readonly shots = new ShotMarks();
+  /** A tutorial ring is green this frame: the moment to press. */
+  isTutorialNow = false;
 
   constructor() {
     this.spot.material.opacity = 0.9;
@@ -49,12 +53,16 @@ export class AttackGuide {
   }
 
   update(player: PlayerState, ball: BallState, camera: THREE.Camera, deltaSeconds: number): void {
-    this.shots.update(player, ball, deltaSeconds);
+    this.shots.object.visible = this.showAttack;
+    if (this.showAttack) this.shots.update(player, ball, deltaSeconds);
     for (const mesh of [this.spot, this.approachRing, this.ballRing]) mesh.visible = false;
+    this.isTutorialNow = false;
     if (ball.landing !== null) return;
-    if (player.action.kind === 'spike') this.guideHit(player, player.action, ball, camera);
-    else if (player.action.kind === 'serve') this.guideServe(player.action, ball, camera);
-    else if (dutyOf(player, ball) === 'spiker') this.guideApproach(player, ball);
+    if (player.action.kind === 'spike') {
+      if (this.showAttack) this.guideHit(player, player.action, ball, camera);
+    } else if (player.action.kind === 'serve') this.guideServe(player.action, ball, camera);
+    else if (this.guideReceive(player, ball, camera)) return;
+    else if (this.showAttack && dutyOf(player, ball) === 'spiker') this.guideApproach(player, ball);
   }
 
   private guideApproach(player: PlayerState, ball: BallState): void {
@@ -92,7 +100,7 @@ export class AttackGuide {
 
   /** Closes on the middle of the perfect window; green through the whole clean one. Lead is as in the serve. */
   private guideServe(action: ServeAction, ball: BallState, camera: THREE.Camera): void {
-    if (!this.showServeTiming || action.phase !== 'toss' || action.swing !== null) return;
+    if (!this.showTutorialTiming || action.phase !== 'toss' || action.swing !== null) return;
     const lead = secondsToFallTo(ball, SERVE.contact.height);
     const { tooLate, perfectFrom, perfectTo } = SERVE.timing;
     if (lead === null || lead < tooLate) return;
@@ -100,7 +108,32 @@ export class AttackGuide {
     if (wait > CLOSING_SECONDS) return;
     this.ballRing.position.copy(ball.position);
     this.ballRing.quaternion.copy(camera.quaternion);
-    closeRing(this.ballRing, ball.radius * BALL_RING_SIZE, wait, lead >= perfectFrom && lead <= perfectTo);
+    const isNow = lead >= perfectFrom && lead <= perfectTo;
+    closeRing(this.ballRing, ball.radius * BALL_RING_SIZE, wait, isNow);
+    this.isTutorialNow = isNow;
+  }
+
+  /**
+   * A ball from the other team coming down within reach of a free player: a ring that closes on the moment to
+   * press receive. Lead is the seconds until the ball falls to the platform's height, close to the receive's own.
+   */
+  private guideReceive(player: PlayerState, ball: BallState, camera: THREE.Camera): boolean {
+    const { lastTouch } = ball;
+    if (!this.showTutorialTiming || player.action.kind !== 'free' || !lastTouch || lastTouch.half === player.half) return false;
+    const lead = secondsToFallTo(ball, RECEIVE.platform.height);
+    const { tooLate, perfectFrom, perfectTo } = RECEIVE.timing;
+    if (lead === null || ball.velocity.y > 0 || lead < tooLate) return false;
+    const wait = lead - (perfectFrom + perfectTo) / 2;
+    if (wait > CLOSING_SECONDS) return false;
+    const dx = ball.position.x + ball.velocity.x * lead - player.position.x;
+    const dz = ball.position.z + ball.velocity.z * lead - player.position.z;
+    if (Math.hypot(dx, dz) > RECEIVE.maxReach + RECEIVE.platform.forward) return false;
+    this.ballRing.position.copy(ball.position);
+    this.ballRing.quaternion.copy(camera.quaternion);
+    const isNow = lead >= perfectFrom && lead <= perfectTo;
+    closeRing(this.ballRing, ball.radius * BALL_RING_SIZE, wait, isNow);
+    this.isTutorialNow = isNow;
+    return true;
   }
 }
 

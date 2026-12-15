@@ -42,6 +42,8 @@ export class CpuController {
   serveX: number | null = null;
   /** Serves without its usual error, so every serve is a perfect one. */
   servesPerfectly = false;
+  /** Presses for the serve's hit at exactly this lead, or null for its usual timing and error. */
+  serveLead: number | null = null;
   /** What it has learned about one person's attacks, or null to read every attack fresh. */
   habits: Habits | null = null;
 
@@ -121,7 +123,7 @@ export class CpuController {
     if (action.phase !== 'toss' || action.swing !== null) return;
     const { perfectFrom, perfectTo } = SERVE.timing;
     const error = this.servesPerfectly ? 0 : this.skill.serveError * this.serveError;
-    const lead = (perfectFrom + perfectTo) / 2 + error;
+    const lead = this.serveLead ?? (perfectFrom + perfectTo) / 2 + error;
     const time = secondsToFallTo(ball, SERVE.contact.height);
     if (time === null || time > lead) return;
     player.commands.press('serve');

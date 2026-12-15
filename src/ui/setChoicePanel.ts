@@ -26,8 +26,9 @@ export class SetChoicePanel {
     document.body.appendChild(this.element);
   }
 
-  update(player: PlayerState, deltaSeconds: number): void {
-    const setChoice = player.setChoice?.isFixed === false ? player.setChoice : null;
+  /** `isShown` false hides it, for tutorial lessons that are not about setting. */
+  update(player: PlayerState, deltaSeconds: number, isShown = true): void {
+    const setChoice = isShown && player.setChoice?.isFixed === false ? player.setChoice : null;
     const isNew = this.sinceChoice > 0; // the panel just came up, so the highlight must not slide from the last choice
     this.sinceChoice = setChoice ? 0 : this.sinceChoice + deltaSeconds;
     this.element.style.opacity = this.sinceChoice < LINGER_SECONDS ? '1' : '0';
