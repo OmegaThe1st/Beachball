@@ -362,6 +362,9 @@ export interface CpuSkill {
   // Seconds a press can be off, either way.
   receiveError: number;
   diveError: number;
+  // 0..1: the share of a dive's full reach it dares to go for. Beyond it the ball drops. The main dial for how many
+  // far balls it saves with a dive.
+  diveReach: number;
   swingError: number;
   shotSense: number; // how often it picks the most open shot, spike or tip, rather than a random spike
   serveError: number;
@@ -373,36 +376,39 @@ export interface CpuSkill {
 /** The opponents play at the chosen difficulty. The human's teammate is always medium. */
 export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
   easy: {
-    reactionSeconds: { spike: 0.26, tip: 0.54, block: 0.28 },
+    reactionSeconds: { spike: 0.26, tip: 0.5, block: 0.28 },
     readError: 2.6,
     floatError: 1.8,
     block: { chance: 0.5, lineUpError: 0.7, jumpError: 0.4 },
     receiveError: 0.12, // much more than this and it misses the receive altogether, so every serve is an ace
     diveError: 0.13,
+    diveReach: 0.75,
     swingError: 0.13,
     shotSense: 0.2,
     serveError: 0.13,
     adapt: 0.25,
   },
   medium: {
-    reactionSeconds: { spike: 0.14, tip: 0.48, block: 0.18 },
+    reactionSeconds: { spike: 0.14, tip: 0.4, block: 0.18 },
     readError: 1.8,
     floatError: 1.5,
     block: { chance: 0.85, lineUpError: 0.45, jumpError: 0.26 },
     receiveError: 0.1,
     diveError: 0.09,
+    diveReach: 0.85,
     swingError: 0.07,
     shotSense: 0.5,
     serveError: 0.1, // about 1 in 12 goes into the net
     adapt: 0.5,
   },
   hard: {
-    reactionSeconds: { spike: 0.09, tip: 0.45, block: 0.12 },
+    reactionSeconds: { spike: 0.09, tip: 0.32, block: 0.12 },
     readError: 1.1,
     floatError: 1.2,
     block: { chance: 0.95, lineUpError: 0.25, jumpError: 0.15 },
     receiveError: 0.05,
     diveError: 0.05,
+    diveReach: 0.75, // as far as medium: hard already reads the spike better, so it gets to more balls anyway
     swingError: 0.03,
     shotSense: 0.8,
     serveError: 0.07,
@@ -449,7 +455,7 @@ export const CPU = {
 
   // Picking the shot, at the swing: the one that lands furthest from any opponent, and past the block.
   shot: {
-    tipWeight: 0.45, // a tip is slow, so it needs more open sand than a spike to be worth it
+    tipWeight: 0.35, // a tip is slow, so it needs more open sand than a spike to be worth it
   },
 
   receiveLead: 0.09,    // seconds before the ball's arrival it aims to press. A late press would let the ball drop

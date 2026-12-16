@@ -325,7 +325,7 @@ export class CpuController {
     const reach = speed * time + divePlatformAt(time).forward + DIVE.maxReach;
     const distance = way.length();
     const isTheirs = player.teammate !== null && player.teammate.position.distanceTo(target) < distance;
-    if (isTheirs || distance > reach + CPU.dive.hope) return null;
+    if (isTheirs || distance > reach * this.skill.diveReach + CPU.dive.hope) return null;
     player.commands.press('dive');
     this.diveError = randomError();
     return target;
