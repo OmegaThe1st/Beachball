@@ -2,12 +2,13 @@ import * as THREE from 'three';
 import { GameClock } from '../core/gameClock';
 import { BallState, BallTouch, CourtHalf, launchBall, resetBall } from '../physics/ballState';
 import { BALL_RADIUS, GRAVITY, HALF_WIDTH } from '../world/constants';
-import { BLOCK, CPU, DIVE, RECEIVE, SERVE, SET, TUTORIAL } from './actionConfig';
+import { BLOCK, CPU, DIVE, RECEIVE, SERVE, SET, SET_POSITIONS, SET_TEMPOS, SetPosition, SetTempo, TUTORIAL } from './actionConfig';
 import { flightSeconds, velocityToArrive } from './launchSolver';
 import { secondsToFallTo } from './ballPrediction';
 import { homeOf, judgeRally } from './match';
 import { ContactEvent, ContactVerdict, PlayerRole, PlayerState, placePlayer, setRole, sideSign } from './playerState';
 import { startServe } from './serve';
+import { approachStart, availableSet, secondsUntilApproach, takeoffSpot } from './spike';
 
 /** The coach who talks the player through the lessons. */
 export const COACH_NAME = 'Coach Kai';
@@ -38,7 +39,7 @@ export interface Focus {
 interface Lesson {
   name: string;
   /** What the coach says while the player tries. Keys are written in brackets, `[J]`, and shown as key caps. */
-  text: string;
+  text: string | ((tutorial: Tutorial) => string);
   /** Pages the coach says before the lesson starts, one per Space, while nothing moves. */
   intro?: readonly string[];
   /** Pages the coach says once the lesson is done. */
@@ -48,6 +49,8 @@ interface Lesson {
   role?: PlayerRole;
   /** Successes needed when the lesson is not fast. Default 1. */
   repeats?: number;
+  /** Said after each success but the last, about the next try. Default: how many are left, and the speed. */
+  between?(tutorial: Tutorial): string;
   /** Instead of a message and a fresh try, goes straight on after each success but the last. */
   next?(world: TutorialWorld, tutorial: Tutorial): void;
   /** Fast lessons need a success at each of `TUTORIAL.speedSteps`, slow to full speed. Others need one. */
@@ -61,12 +64,14 @@ interface Lesson {
   focus?(world: TutorialWorld, tutorial: Tutorial): Focus | null;
   /** Brings the ball, once, a moment after the try begins. */
   feed?(world: TutorialWorld): void;
+  /** Where a big arrow points right now, or null: the place to go to. Shown also while the player reads. */
+  pointer?(world: TutorialWorld, tutorial: Tutorial): THREE.Vector3 | null;
   /** Hides the ring where the ball would land. */
   hidesLanding?: boolean;
   /** Shows the set and attack indicators (set choice, approach spot, shots). Off until a lesson is about them. */
   showsAttack?: boolean;
   /** When to press, for a timing that has no ring around the ball, or null. Shown above the player. */
-  cue?(world: TutorialWorld): TimingCue | null;
+  cue?(world: TutorialWorld, tutorial: Tutorial): TimingCue | null;
   /** The players the CPU runs right now, to feed a ball or show something. Everyone else waits. Default none. */
   cpus?(world: TutorialWorld, tutorial: Tutorial): readonly PlayerState[];
 }
@@ -85,7 +90,11 @@ function redServes({ opponents }: TutorialWorld): readonly PlayerState[] {
 
 /** Red passes to its setter, as if it had received a serve, so that it sets and attacks. */
 function passToRedSetter({ opponents, ball }: TutorialWorld): void {
-  const [passer] = opponents;
+  passToSetter(opponents[0], ball);
+}
+
+/** A good pass from `passer` to its setter, as if it had received a serve. */
+function passToSetter(passer: PlayerState, ball: BallState): void {
   const sign = sideSign(passer.half);
   const { x, height, netDistance } = RECEIVE.target;
   const from = { x: passer.position.x, y: RECEIVE.platform.height, z: passer.position.z };
@@ -133,6 +142,109 @@ function digSpot(half: CourtHalf): { x: number; z: number } {
 /** A red serve that never reached the human's side: try again. */
 function isRedMiss({ human, ball }: TutorialWorld): boolean {
   return ball.landing !== null && ball.lastTouch?.kind === 'serve' && ball.landing.half !== human.half;
+}
+
+/** When to start the approach for each tempo, compared with the moment the ball leaves the setter's hands. */
+const TEMPO_RULES: Record<SetTempo, string> = {
+  slow: 'Slow set: start just after the setter sets.',
+  medium: 'Medium set: start as the setter sets.',
+  fast: 'Fast set: start just before the setter sets.',
+};
+const TEMPO_CUES: Record<SetTempo, string> = { slow: 'After the set', medium: 'With the set', fast: 'Before the set' };
+
+const POSITION_WORDS: Record<SetPosition, string> = { left: 'to the left', middle: 'to the middle', right: 'to the right' };
+
+const TIMES = ['', 'once', 'twice'];
+
+/** Which keys make this set from the start of left and slow, spelled out. */
+function setInstructions(position: SetPosition, tempo: SetTempo): string {
+  const j = SET_POSITIONS.indexOf(position);
+  const k = SET_TEMPOS.indexOf(tempo);
+  if (j === 0 && k === 0) return 'Make a slow set to the left. Every pass starts there, so press nothing: just stand in the yellow ring.';
+  const keys = [j > 0 ? `[J] ${TIMES[j]}` : null, k > 0 ? `[K] ${TIMES[k]}` : null].filter((each) => each !== null);
+  return `Make a ${tempo} set ${POSITION_WORDS[position]}: press ${keys.join(' and ')} while the pass is in the air. Stand in the yellow ring.`;
+}
+
+/** While the player can choose: which key to press next for the set asked for, or that it is right. */
+function setCue({ human }: TutorialWorld, { bluePosition, blueTempo }: Tutorial): TimingCue | null {
+  const choice = human.setChoice;
+  if (choice === null || choice.isFixed) return null;
+  if (choice.position !== bluePosition) return { text: `[J] for ${bluePosition}`, isGo: false };
+  if (choice.tempo !== blueTempo) return { text: `[K] for ${blueTempo}`, isGo: false };
+  return { text: "That's it!", isGo: true };
+}
+
+/** Until the approach starts: the place to start it from, for the set blue's setter will make. */
+function approachPointer({ human, ball }: TutorialWorld, { bluePosition }: Tutorial): THREE.Vector3 | null {
+  if (human.action.kind !== 'free' || ball.landing !== null) return null;
+  return approachStart(human, { position: bluePosition });
+}
+
+/** The player waits on the spiking line, the setter where the pass goes, and the ball aside until the pass. */
+function setUpSpike(world: TutorialWorld, from?: { x: number; z: number }): void {
+  const { human, teammate } = world;
+  const sign = sideSign(human.half);
+  const spot = from ?? approachStart(human, SET.basic);
+  placePlayer(human, spot.x, spot.z);
+  placePlayer(teammate, sign * RECEIVE.target.x, sign * RECEIVE.target.netDistance);
+  putBallAside(world);
+}
+
+/** Notes how the player's approach started and whether a swing missed, for the reason of a failure. */
+function watchSpike({ human, ball }: TutorialWorld, tutorial: Tutorial): void {
+  const { action } = human;
+  if (action.kind !== 'spike') return;
+  if (tutorial.approach === null) {
+    const choice = availableSet(human, ball);
+    const wait = choice && secondsUntilApproach(human, ball, choice);
+    tutorial.approach = {
+      wait: (wait ?? 0) + action.elapsed, // the action is a frame old: back to the moment it started
+      shortBy: action.takeoff.distanceTo(takeoffSpot(human, action)),
+    };
+  }
+  if (action.swing !== null) tutorial.swing = action.swing.miss ?? 'hit';
+}
+
+/** Done when the player's spike lands in on the other side; otherwise the first thing that went wrong. */
+function judgeSpike(world: TutorialWorld, tutorial: Tutorial): Verdict {
+  watchSpike(world, tutorial);
+  const { human, ball } = world;
+  const { landing, lastTouch } = ball;
+  if (landing === null || lastTouch === null) return null;
+  const { approach, swing, lastContact } = tutorial;
+  const when = tutorial.lesson.name === 'Tempo' ? TEMPO_RULES[tutorial.blueTempo] : 'Go when the spot on the sand turns green.';
+  const { approachSlack, shortBy } = TUTORIAL.spike;
+  if (lastTouch.by === human && lastTouch.kind === 'spike' && landing.half !== human.half && landing.inBounds) {
+    // A late start still often reaches the ball, but lower: say so, so the rule is still learned.
+    if (approach !== null && Math.abs(approach.wait) > approachSlack) {
+      tutorial.note = `Your approach was a little ${approach.wait > 0 ? 'early' : 'late'}. ${when}`;
+    }
+    return 'done';
+  }
+  if (approach === null) return 'No approach. Press [J] when the spot on the sand turns green.';
+  if (approach.shortBy > shortBy) return 'You started too far away and jumped short of the ball. Start under the arrow.';
+  if (approach.wait > approachSlack) return `You started the approach too early. ${when}`;
+  if (approach.wait < -approachSlack) return `You started the approach too late. ${when}`;
+  if (swing === null) return 'No hit. Press [J] in the air when the ring around the ball turns green.';
+  if (swing === 'early') return 'Swung too early and missed. Wait for the ring around the ball to turn green.';
+  if (swing === 'late') return 'Swung too late and missed. Press as the ring turns green.';
+  if (swing === 'reach') return 'The ball was out of reach. Start under the arrow, when it turns green.';
+  if (lastContact?.verdict === 'early') return 'Early: the ball flew long. Hit a little later.';
+  if (lastContact?.verdict === 'late') return 'Late: it went into the net. Hit a little sooner.';
+  if (lastContact?.verdict === 'stretched') return 'Off-center: it glanced off sideways. Start under the arrow.';
+  if (lastContact?.verdict === 'low') return 'Low contact: the jump was off. Start the approach when the spot turns green.';
+  return 'Not quite. Again!';
+}
+
+/** In the tempo lesson: the rule for this set while waiting, then the moment to go. */
+function tempoCue({ human, ball }: TutorialWorld, { blueTempo }: Tutorial): TimingCue | null {
+  if (human.action.kind !== 'free') return null;
+  const choice = availableSet(human, ball);
+  const wait = choice && secondsUntilApproach(human, ball, choice);
+  if (wait === null) return null;
+  const { goWindow } = TUTORIAL.spike;
+  if (wait > goWindow) return { text: TEMPO_CUES[blueTempo], isGo: false };
+  return wait >= -goWindow ? { text: 'Go!', isGo: true } : null;
 }
 
 const TEAM_NAMES: Record<CourtHalf, string> = { human: 'Blue', ai: 'Red' };
@@ -247,6 +359,168 @@ export const LESSONS: readonly Lesson[] = [
     },
   },
   {
+    // The setter's choice is quick, so this goes slowly: one set at a time, each with its keys spelled out.
+    name: 'Set',
+    intro: [
+      "Now you're the setter: the second touch. Your teammate passes to you, and you set the ball up for their spike.",
+      'The set itself is automatic: stand in the yellow ring under the pass and your hands do the rest.',
+      'Your job is to choose the set while the pass is in the air. [J] changes where it goes: left, middle, right. [K] changes how fast: slow, medium, fast.',
+      'Every pass starts at left and slow. Each press moves one step, and after the last it goes around to the first again. The panel and the label beside you show your choice.',
+      "It has to be quick, so we start in slow motion. Each time I'll tell you which set to make.",
+    ],
+    text: ({ bluePosition, blueTempo }) => setInstructions(bluePosition, blueTempo),
+    outro: [
+      'In a game you choose the set yourself: one your spiker can reach in time, and one the blockers do not expect.',
+    ],
+    role: 'setter',
+    showsAttack: true,
+    repeats: TUTORIAL.setLesson.tries.length,
+    speed: TUTORIAL.setLesson.speed,
+    between: ({ successes }) => {
+      const { position, tempo } = TUTORIAL.setLesson.tries[successes];
+      return `Next: a ${tempo} set ${POSITION_WORDS[position]}.`;
+    },
+    setup(world, tutorial) {
+      const { tries, backBy } = TUTORIAL.setLesson;
+      const { position, tempo } = tries[Math.min(tutorial.successes, tries.length - 1)];
+      tutorial.bluePosition = position; // the set the player is asked for
+      tutorial.blueTempo = tempo;
+      const { human } = world;
+      const sign = sideSign(human.half);
+      placePlayer(human, sign * RECEIVE.target.x, sign * (RECEIVE.target.netDistance + backBy)); // a step from the pass
+      putBallAside(world);
+    },
+    feed: ({ teammate, ball }) => passToSetter(teammate, ball),
+    cpus: ({ teammate }) => [teammate],
+    cue: setCue,
+    judge({ human, ball }, { lastContact, bluePosition, blueTempo }) {
+      if (lastContact?.kind === 'set') {
+        const made = human.lastSet?.choice;
+        if (made && (made.position !== bluePosition || made.tempo !== blueTempo)) {
+          return `That was a ${made.tempo} set ${POSITION_WORDS[made.position]}. Watch the label beside you while you press.`;
+        }
+        // The right set: watch the spiker hit it before going on.
+        return ball.landing === null ? null : 'done';
+      }
+      if (ball.landing === null || ball.lastTouch === null) return null;
+      return 'The pass came down without a set. Stand in the yellow ring, and the set happens by itself.';
+    },
+  },
+  {
+    name: 'Spike',
+    intro: [
+      "Now the attack. You're the spiker: your setter puts the ball up near the net, you jump and hit it over.",
+      'Two presses. The first [J] starts your run-up, the approach. The second [J], in the air, hits the ball.',
+    ],
+    text: 'The arrow shows where to start. Press [J] when the spot under it turns green, then [J] again when the ring around the ball turns green.',
+    role: 'spiker',
+    pointer: approachPointer,
+    showsAttack: true,
+    isFast: true,
+    setup: (world) => setUpSpike(world),
+    feed: ({ human, ball }) => passToSetter(human, ball),
+    cpus: ({ teammate }) => [teammate],
+    judge: judgeSpike,
+  },
+  {
+    name: 'Approach spot',
+    intro: [
+      'Where you start matters as much as when. Start too far away and you still jump on time, but short of the ball.',
+      'Each set has its own best place to start: to the left, middle or right. The arrow shows it. Get there early, then wait for the spot to turn green.',
+    ],
+    text: ({ bluePosition }) =>
+      `This set goes ${POSITION_WORDS[bluePosition]}. Walk to the arrow and wait. Then [J] when the spot turns green, and [J] again to hit.`,
+    role: 'spiker',
+    showsAttack: true,
+    pointer: approachPointer,
+    repeats: TUTORIAL.spike.offSpots.length,
+    between: ({ successes }) => `Next: a set ${POSITION_WORDS[TUTORIAL.spike.offSpots[successes].position]}.`,
+    setup(world, tutorial) {
+      // Each try a set to another place, from a start far from its spot.
+      const { offSpots } = TUTORIAL.spike;
+      const { position, x, depth } = offSpots[Math.min(tutorial.successes, offSpots.length - 1)];
+      tutorial.bluePosition = position;
+      const sign = sideSign(world.human.half);
+      setUpSpike(world, { x: sign * x, z: sign * depth });
+    },
+    feed: ({ human, ball }) => passToSetter(human, ball),
+    cpus: ({ teammate }) => [teammate],
+    judge: judgeSpike,
+  },
+  {
+    name: 'Tempo',
+    intro: [
+      'The setter can set at three speeds, called tempos. The faster the set, the earlier you start your approach.',
+      'Slow set (3rd tempo): start just after the setter sets. Medium (2nd tempo): start as the setter sets. Fast (1st tempo): start just before the setter sets.',
+      'Watch the setter, not only the spot. One of each, slow to fast.',
+    ],
+    text: (tutorial) => `${TEMPO_RULES[tutorial.blueTempo]} Then [J] again to hit.`,
+    role: 'spiker',
+    showsAttack: true,
+    repeats: SET_TEMPOS.length,
+    speed: TUTORIAL.spike.tempoSpeed,
+    between: (tutorial) => `Next: a ${SET_TEMPOS[tutorial.successes]} set.`,
+    setup(world, tutorial) {
+      tutorial.blueTempo = SET_TEMPOS[Math.min(tutorial.successes, SET_TEMPOS.length - 1)];
+      setUpSpike(world);
+    },
+    feed: ({ human, ball }) => passToSetter(human, ball),
+    cpus: ({ teammate }) => [teammate],
+    cue: tempoCue,
+    judge: judgeSpike,
+  },
+  {
+    name: 'Block',
+    intro: [
+      'Now red attacks. The first defence is at the net: jump with your hands up and the spike bounces straight back. That is a block.',
+      'Hold [J] to crouch, let go to jump. The label above you says when.',
+    ],
+    text: 'When it says HOLD, hold [J]. When it says LET GO, let go.',
+    isFast: true,
+    setup(world, tutorial) {
+      const { human, teammate } = world;
+      const sign = sideSign(human.half);
+      placePlayer(human, SET.target.x.middle, sign * TUTORIAL.blockStart); // at the net, in line with the spike
+      placePlayer(teammate, -2.5, sign * 6);
+      putBallAside(world);
+      tutorial.redShot = { isTip: false, aim: 0 };
+    },
+    feed: passToRedSetter,
+    cpus: redAttacks,
+    cue: blockCue,
+    judge(world, { lastContact }) {
+      if (lastContact?.kind === 'block') return 'done';
+      if (world.ball.landing === null || world.ball.lastTouch === null) return null; // nothing played yet
+      if (isRedAttackMiss(world)) return 'Red missed that one. Here it comes again.';
+      return 'It got past your hands. Hold [J] on HOLD, and let go on LET GO.';
+    },
+  },
+  {
+    name: 'Dig',
+    intro: [
+      'A spike that gets past the block must be saved behind it. That is a dig: the same pass as a receive, only much faster.',
+      "I've put you where the spike will go. Watch the ring around the ball, and press [Space] when it turns green.",
+    ],
+    text: "Stay where you are. Press [Space] when the ring around the ball turns green.",
+    isFast: true,
+    setup(world, tutorial) {
+      const { human, teammate } = world;
+      const spot = digSpot(human.half);
+      placePlayer(human, spot.x, spot.z);
+      placePlayer(teammate, -2.5, sideSign(human.half) * 6); // out of the spike's way
+      putBallAside(world);
+      tutorial.redShot = { isTip: false, aim: 0 }; // straight, at the player
+    },
+    feed: passToRedSetter,
+    cpus: redAttacks,
+    judge(world, { lastContact }) {
+      if (lastContact?.kind === 'receive') return 'done'; // any dig that keeps the ball up
+      if (world.ball.landing === null || world.ball.lastTouch === null) return null; // nothing played yet
+      if (isRedAttackMiss(world)) return 'Red missed that one. Here it comes again.';
+      return 'It got past you. Press [Space] as soon as the ring turns green.';
+    },
+  },
+  {
     name: 'Dive',
     intro: [
       "Some balls come down too far away to reach standing. Then you dive.",
@@ -286,57 +560,6 @@ export const LESSONS: readonly Lesson[] = [
       if (world.ball.landing === null) return null;
       if (isRedMiss(world)) return 'Red missed that one. Here it comes again.';
       return 'Too far. Start running sooner, then press [L] to dive at it.';
-    },
-  },
-  {
-    name: 'Dig',
-    intro: [
-      'Now red attacks. Saving a spike is called a dig: the same pass as a receive, only much faster.',
-      "I've put you where the spike will go. Watch the ring around the ball, and press [Space] when it turns green.",
-    ],
-    text: "Stay where you are. Press [Space] when the ring around the ball turns green.",
-    isFast: true,
-    setup(world, tutorial) {
-      const { human, teammate } = world;
-      const spot = digSpot(human.half);
-      placePlayer(human, spot.x, spot.z);
-      placePlayer(teammate, -2.5, sideSign(human.half) * 6); // out of the spike's way
-      putBallAside(world);
-      tutorial.redShot = { isTip: false, aim: 0 }; // straight, at the player
-    },
-    feed: passToRedSetter,
-    cpus: redAttacks,
-    judge(world, { lastContact }) {
-      if (lastContact?.kind === 'receive') return 'done'; // any dig that keeps the ball up
-      if (world.ball.landing === null || world.ball.lastTouch === null) return null; // nothing played yet
-      if (isRedAttackMiss(world)) return 'Red missed that one. Here it comes again.';
-      return 'It got past you. Press [Space] as soon as the ring turns green.';
-    },
-  },
-  {
-    name: 'Block',
-    intro: [
-      'The best defence is at the net: jump with your hands up and the spike bounces straight back. That is a block.',
-      'Hold [J] to crouch, let go to jump. The label above you says when.',
-    ],
-    text: 'When it says HOLD, hold [J]. When it says LET GO, let go.',
-    isFast: true,
-    setup(world, tutorial) {
-      const { human, teammate } = world;
-      const sign = sideSign(human.half);
-      placePlayer(human, SET.target.x.middle, sign * TUTORIAL.blockStart); // at the net, in line with the spike
-      placePlayer(teammate, -2.5, sign * 6);
-      putBallAside(world);
-      tutorial.redShot = { isTip: false, aim: 0 };
-    },
-    feed: passToRedSetter,
-    cpus: redAttacks,
-    cue: blockCue,
-    judge(world, { lastContact }) {
-      if (lastContact?.kind === 'block') return 'done';
-      if (world.ball.landing === null || world.ball.lastTouch === null) return null; // nothing played yet
-      if (isRedAttackMiss(world)) return 'Red missed that one. Here it comes again.';
-      return 'It got past your hands. Hold [J] on HOLD, and let go on LET GO.';
     },
   },
 ];
@@ -443,6 +666,13 @@ export class Tutorial {
   /** The shot red's spiker always plays, or null for its own choice. */
   redShot: { isTip: boolean; aim: -1 | 0 | 1 } | null = null;
   private isFed = false;
+  /** The tempo and position blue's CPU setter always sets. */
+  blueTempo: SetTempo = 'slow';
+  bluePosition: SetPosition = 'middle';
+  /** How the player's approach started in this try: seconds early (+) or late (-), and meters short. */
+  approach: { wait: number; shortBy: number } | null = null;
+  /** The player's swing in this try: hit, or how it missed. */
+  swing: 'hit' | 'early' | 'late' | 'reach' | null = null;
   /** Where along the baseline red serves from, or null for anywhere. */
   redServeX: number | null = null;
   /** Whether the human's last hit was made in a dive. */
@@ -468,6 +698,9 @@ export class Tutorial {
   readonly serveFocus = new THREE.Vector3();
 
   private isOutro = false;
+  /** The instructions the player has read, or null. */
+  private readText: string | null = null;
+  private isHeld = false;
   private waiting = 0; // seconds until the next try or lesson, while a message is shown
   private next: 'retry' | 'lesson' = 'retry';
   /** Successes so far in this lesson. A failure does not take one away. */
@@ -485,12 +718,14 @@ export class Tutorial {
 
   /** What the coach says now: a page, or the lesson's instructions. */
   get text(): string {
-    return this.pages === null ? this.lesson.text : this.pages[this.page];
+    if (this.pages !== null) return this.pages[this.page];
+    const { text } = this.lesson;
+    return typeof text === 'string' ? text : text(this);
   }
 
   /** The players the CPU runs right now. */
   get cpuPlayers(): readonly PlayerState[] {
-    if (this.isFinished || this.pages !== null || this.message !== null) return [];
+    if (this.isFinished || this.pages !== null || this.message !== null || this.isReading) return [];
     return this.lesson.cpus?.(this.world, this) ?? [];
   }
 
@@ -505,6 +740,27 @@ export class Tutorial {
   }
 
 
+  /** The instructions of this try are new: nothing moves until the player has read them and pressed Space. */
+  get isReading(): boolean {
+    return !this.isFinished && this.pages === null && this.message === null && this.text !== this.readText;
+  }
+
+  /** The lesson is done and its praise stays until Space, so it never rushes on to the next one. */
+  get isHolding(): boolean {
+    return this.message !== null && this.next === 'lesson' && this.isHeld;
+  }
+
+  /** What Space does now: the next page, start the try, or go on to the next lesson. False if nothing. */
+  pressSpace(): boolean {
+    if (this.pages !== null) this.nextPage();
+    else if (this.isReading) this.readText = this.text;
+    else if (this.isHolding) {
+      this.isHeld = false;
+      this.waiting = TUTORIAL.transition.fadeSeconds;
+    } else return false;
+    return true;
+  }
+
   /** Whether the set and attack indicators show in this lesson. */
   get showsAttack(): boolean {
     return this.lesson.showsAttack === true && !this.isDemo;
@@ -512,8 +768,14 @@ export class Tutorial {
 
   /** The lesson's moment to press, or null. */
   get cue(): TimingCue | null {
+    if (this.isFinished || this.pages !== null || this.message !== null || this.isReading) return null;
+    return this.lesson.cue?.(this.world, this) ?? null;
+  }
+
+  /** Where the lesson's arrow points, or null. */
+  get pointer(): THREE.Vector3 | null {
     if (this.isFinished || this.pages !== null || this.message !== null) return null;
-    return this.lesson.cue?.(this.world) ?? null;
+    return this.lesson.pointer?.(this.world, this) ?? null;
   }
 
   /** What the camera zooms in on, or null. */
@@ -525,6 +787,7 @@ export class Tutorial {
   /** From the given lesson; with `onlyOne` the tutorial ends after it. */
   start(lessonIndex: number, onlyOne: boolean): void {
     this.fade = 0;
+    this.readText = null;
     this.onlyOne = onlyOne;
     this.isFinished = false;
     this.startLesson(lessonIndex);
@@ -563,11 +826,11 @@ export class Tutorial {
     const { fadeSeconds } = TUTORIAL.transition;
     // After a lesson ended in the dark, the next one comes up out of it.
     if (this.next !== 'lesson' || this.message === null) this.fade = Math.max(this.fade - realSeconds / fadeSeconds, 0);
-    if (this.pages !== null) return;
+    if (this.pages !== null || this.isReading) return;
     this.guideAge += deltaSeconds;
     this.timer += deltaSeconds;
     if (this.message !== null) {
-      this.waiting -= realSeconds; // real waiting, not slowed down with the game
+      if (!this.isHolding) this.waiting -= realSeconds; // real waiting, not slowed down with the game
       if (this.isSuccess) this.slowDown(realSeconds);
       if (this.next === 'lesson') this.fade = Math.min(Math.max(1 - this.waiting / fadeSeconds, 0), 1);
       if (this.waiting > 0) return;
@@ -596,14 +859,15 @@ export class Tutorial {
       this.lesson.next(this.world, this);
       this.guideAge = 0;
     } else if (this.successes < this.goal) {
-      this.show(`${praise} ${this.announceSpeed(speedBefore)}`, true, 'retry');
+      this.show(`${praise} ${this.lesson.between?.(this) ?? this.announceSpeed(speedBefore)}`, true, 'retry');
     } else if (this.lesson.outro) {
       this.isOutro = true;
       this.showPages(this.lesson.outro);
     } else {
       // The moment slows down and fades out, then the next lesson (or the menu) fades in.
       this.show(this.goal > 1 ? `${praise} Lesson done!` : praise, true, 'lesson');
-      this.waiting = TUTORIAL.transition.lessonSeconds;
+      this.isHeld = true;
+      this.waiting = TUTORIAL.transition.fadeSeconds;
     }
   }
 
@@ -637,12 +901,15 @@ export class Tutorial {
   }
 
   private show(message: string, isSuccess: boolean, next: Tutorial['next']): void {
+    this.isHeld = false;
     this.successAge = 0;
     this.successSpeed = this.clock.timeScale;
     this.message = message;
     this.isSuccess = isSuccess;
     this.next = next;
-    this.waiting = isSuccess ? TUTORIAL.successSeconds : TUTORIAL.failSeconds;
+    // Long enough to read: a longer message stays longer.
+    const { success, fail, perChar, extra } = TUTORIAL.messageSeconds;
+    this.waiting = Math.max(isSuccess ? success : fail, extra + message.length * perChar);
   }
 
   private nextLesson(): void {
@@ -696,6 +963,10 @@ export class Tutorial {
     this.note = null;
     this.redServeX = null;
     this.redShot = null;
+    this.blueTempo = 'slow';
+    this.bluePosition = 'middle';
+    this.approach = null;
+    this.swing = null;
     this.isFed = false;
     this.guideAge = 0;
     this.target = null;

@@ -485,16 +485,41 @@ export const TUTORIAL = {
   serveWaitSeconds: 3, // game seconds: a red server still holding the ball this long into a try is made to toss
   moveTargets: { count: 5, minDistance: 3, maxX: 3.2, nearZ: 1.3, farZ: 7.2 }, // m: the rings of the move lesson
   receiveDepth: 5.6, // m from the net: where the receive lesson starts, as in a real serve receive
-  // A success slows down to slowScale (easing in over easeSeconds). A finished lesson then stays lessonSeconds and
-  // fades to dark in its last fadeSeconds; the next lesson, or the menu, comes up out of the dark as fast.
-  transition: { slowScale: 0.2, easeSeconds: 0.4, lessonSeconds: 1.8, fadeSeconds: 0.5 },
+  // A success slows down to slowScale (easing in over easeSeconds). A finished lesson then waits for Space and
+  // fades to dark in fadeSeconds; the next lesson, or the menu, comes up out of the dark as fast.
+  transition: { slowScale: 0.2, easeSeconds: 0.4, fadeSeconds: 0.5 },
   targetRadius: 0.6,  // m: how close to a ring on the sand counts as there
-  successSeconds: 1.6, // real seconds a success is shown before going on
-  failSeconds: 2.2,    // real seconds the reason for a failure is shown before the same ball comes again
+  // Real seconds a success, or the reason for a failure, is shown before the next try: at least success or fail,
+  // and longer for a long message (extra + perChar per letter), so there is time to read it.
+  messageSeconds: { success: 1.6, fail: 2.2, extra: 1, perChar: 0.045 },
   demoTimeScale: 0.7,  // the rally in the basics is a little slow...
   demoFreezeSeconds: 1.6, // ...and stops this long (real seconds) on each touch and on the point, to read the caption
   pointSeconds: 1,     // game seconds the point of that rally is shown before the rules
   dive: { serveX: 1.6, playerX: 2 }, // m from the middle: the dive lesson's serve and the player, on opposite sides
+  // The set lesson: slowed down, one set asked for each try, from the start of left and slow to two of each key.
+  setLesson: {
+    speed: 0.5,
+    backBy: 1.2, // m further from the net than the pass: one step to the yellow ring
+    tries: [
+      { position: 'left', tempo: 'slow' },
+      { position: 'middle', tempo: 'slow' },
+      { position: 'middle', tempo: 'medium' },
+      { position: 'right', tempo: 'fast' },
+    ] as const,
+  },
+  spike: {
+    approachSlack: 0.15, // s: an approach started further off its best moment than this is named as the failure
+    shortBy: 0.2,        // m: a takeoff this far short of its spot is named as the failure
+    goWindow: 0.1,       // s around the best moment to start that the tempo lesson's label says "Go!"
+    tempoSpeed: 0.75,    // game speed of the tempo lesson
+    // The approach-spot lesson: one set to each place, each from a start far from its spot (m, from the middle and
+    // the net). x is mirrored for the other half.
+    offSpots: [
+      { position: 'middle', x: 2.4, depth: 7 },
+      { position: 'left', x: 2.6, depth: 6.5 },
+      { position: 'right', x: -1.5, depth: 7.2 },
+    ] as const,
+  },
   zoom: {
     serveHeight: 2.2,  // m: the serve zoom centers on the server at this height, so the whole toss shows
     serveRadius: 2.2,

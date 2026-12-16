@@ -106,13 +106,13 @@ export class TutorialPanel {
     this.element.classList.toggle('centered', this.shownFor < CENTER_SECONDS);
     this.updateHead(tutorial);
 
-    const { message, isSuccess, caption, pages } = tutorial;
+    const { message, isSuccess, caption } = tutorial;
     // [line, its style, its text or null]. Every line has its own name, so no two can replace each other.
     const wanted: [string, string, string | null][] = [
       ['text', 'tutorial-text', tutorial.text],
       ['caption', 'tutorial-caption', caption],
       ['message', `tutorial-message${isSuccess ? ' success' : ''}`, message],
-      ['next', 'tutorial-next', pages !== null ? '[Space] next' : null],
+      ['next', 'tutorial-next', nextHint(tutorial)],
     ];
     const changed: HTMLElement[] = [];
     for (const [kind, className, text] of wanted) {
@@ -208,6 +208,14 @@ class Typer {
 
 function sizeOf({ full, key }: { full: string; key: HTMLElement | null }): number {
   return key ? 1 : full.length;
+}
+
+/** What Space does now, if anything. */
+function nextHint({ pages, isReading, isHolding, isFullRun, lessonIndex }: Tutorial): string | null {
+  if (pages !== null) return '[Space] next';
+  if (isReading) return '[Space] ready';
+  if (!isHolding) return null;
+  return isFullRun && lessonIndex + 1 < LESSONS.length ? '[Space] next lesson' : '[Space] finish';
 }
 
 function pill(className: string, text: string): HTMLElement {

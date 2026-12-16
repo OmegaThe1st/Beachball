@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { stepBall } from '../physics/ballPhysics';
 import { BallState, CourtHalf, Point3, launchBall } from '../physics/ballState';
 import { GRAVITY, NET_HEIGHT, SPIKE_LINE_DISTANCE } from '../world/constants';
-import { SET, SPIKE, SetTempo, TIP, TOUCH_LOCKOUT_SECONDS } from './actionConfig';
+import { SET, SPIKE, SetPosition, SetTempo, TIP, TOUCH_LOCKOUT_SECONDS } from './actionConfig';
 import { secondsToFallTo } from './ballPrediction';
 import { followCurve } from './curve';
 import { flightSeconds, secondsToClear, velocityToArrive } from './launchSolver';
@@ -409,7 +409,7 @@ export function availableSet({ teammate }: PlayerState, ball: BallState): SetCho
 }
 
 /** Where to wait for the approach: on the spiking line, in front of the chosen position. */
-export function approachStart(player: PlayerState, choice: SetChoice): THREE.Vector3 {
+export function approachStart(player: PlayerState, choice: { position: SetPosition }): THREE.Vector3 {
   return takeoffSpot(player, choice).setZ(sideSign(player.half) * SPIKE_LINE_DISTANCE);
 }
 
@@ -445,7 +445,7 @@ export function canStillAttack(player: PlayerState, ball: BallState): boolean {
 }
 
 /** Where to leave the sand so the hitting shoulder is behind the ball at the top of the jump. */
-function takeoffSpot(player: PlayerState, choice: SetChoice): THREE.Vector3 {
+export function takeoffSpot(player: PlayerState, choice: { position: SetPosition }): THREE.Vector3 {
   const sign = sideSign(player.half);
   const { x, z } = contactPoint(player);
   return new THREE.Vector3(

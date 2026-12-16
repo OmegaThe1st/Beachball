@@ -75,6 +75,7 @@ export class AttackGuide {
     this.spot.visible = true;
     this.spot.position.set(start.x, this.spot.position.y, start.z);
     this.spot.material.color.set(isNow ? NOW_COLOR : WAIT_COLOR);
+    this.isTutorialNow = this.showTutorialTiming && isNow;
     if (wait > CLOSING_SECONDS || wait < -APPROACH_TOLERANCE) return;
     this.approachRing.position.copy(this.spot.position);
     closeRing(this.approachRing, 1, wait, isNow);
@@ -96,6 +97,7 @@ export class AttackGuide {
     this.ballRing.quaternion.copy(camera.quaternion);
     const isNow = isInAir && arrival >= perfectFrom && arrival <= perfectTo;
     closeRing(this.ballRing, ball.radius * BALL_RING_SIZE, wait, isNow);
+    this.isTutorialNow = this.showTutorialTiming && isNow;
   }
 
   /** Closes on the middle of the perfect window; green through the whole clean one. Lead is as in the serve. */

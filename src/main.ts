@@ -214,11 +214,13 @@ startGameLoop(
     // Order matters: controllers write commands, then players act on them, then the ball moves,
     // and the visuals copy the result.
     if (mode === 'match') match.update(deltaSeconds); // in practice the debug keys bring the next ball
+    let isSpaceForCoach = false; // a Space the coach used must not also make the player receive
     if (mode === 'tutorial') {
-      // Space first lets the coach finish the sentence, then turns the page.
+      // Space first lets the coach finish the sentence, then turns the page, starts the try or the next lesson.
       if (input.justPressed('Space')) {
+        isSpaceForCoach = tutorialPanel.isTyping || tutorial.isReading || tutorial.pages !== null || tutorial.isHolding;
         if (tutorialPanel.isTyping) tutorialPanel.finishTyping();
-        else tutorial.nextPage();
+        else tutorial.pressSpace();
       }
       tutorial.update(deltaSeconds);
       if (tutorial.isFinished) {
@@ -238,8 +240,10 @@ startGameLoop(
       const acting = tutorial.cpuPlayers;
       opponentController.serveX = tutorial.redServeX; // before the controllers, which pick the serving spot
       opponentController.fixedShot = tutorial.redShot;
+      cpuController.setTempo = tutorial.blueTempo;
+      cpuController.setPosition = tutorial.bluePosition;
       // While the coach talks, Space turns the page and must not also make the player receive.
-      if (tutorial.pages !== null) {
+      if (tutorial.pages !== null || tutorial.isReading || isSpaceForCoach) {
         human.commands.moveX = human.commands.moveZ = 0;
         human.commands.clearQueue();
       } else if (!acting.includes(human)) {
@@ -285,6 +289,7 @@ startGameLoop(
     landingMarker.update(ballState, human, deltaSeconds);
     if (mode === 'tutorial' && tutorial.lesson.hidesLanding) landingMarker.object.visible = false;
     gameCamera.focus = mode === 'tutorial' ? tutorial.focus : null;
+    gameCamera.alsoShow = mode === 'tutorial' ? (tutorial.target ?? tutorial.pointer) : null;
     gameCamera.update(human, ballState, deltaSeconds);
     const showsAttack = mode !== 'tutorial' || tutorial.showsAttack;
     attackGuide.showAttack = showsAttack;
@@ -296,7 +301,7 @@ startGameLoop(
     contactPopup.update(gameCamera.camera, deltaSeconds);
     choiceLabel.update(human, ballState, gameCamera.camera, showsAttack);
     setChoicePanel.update(human, deltaSeconds, showsAttack);
-    tutorialMarker.update(mode === 'tutorial' ? tutorial : null);
+    tutorialMarker.update(mode === 'tutorial' ? tutorial : null, realDeltaSeconds);
     tutorialPanel.update(mode === 'tutorial' ? tutorial : null, realDeltaSeconds);
     screenFade.update(mode === 'tutorial' ? tutorial.fade : null, realDeltaSeconds);
     scoreboard.update(match);

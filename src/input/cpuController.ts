@@ -373,7 +373,7 @@ export class CpuController {
 
     if (!setChoice.isFixed) {
       if (this.planned?.pass !== setChoice.pass) {
-        this.planned = { pass: setChoice.pass, ...this.planSet(setChoice.pass) };
+        this.planned = { pass: setChoice.pass, ...this.planSet() };
       }
       // One press per frame each, until the choice is the planned one.
       if (setChoice.position !== this.planned.position) commands.press('cyclePosition');
@@ -391,7 +391,7 @@ export class CpuController {
    * A set the spiker can still get to: one whose approach can start on time from where the spiker is now.
    * If none can, the slow one to the nearest position, which gives the most time.
    */
-  private planSet(pass: BallTouch): { position: SetPosition; tempo: SetTempo } {
+  private planSet(): { position: SetPosition; tempo: SetTempo } {
     const { player, ball } = this;
     const spiker = player.teammate;
     const untilHands = secondsToFallTo(ball, SET.hands.height);
@@ -401,7 +401,7 @@ export class CpuController {
     if (spiker === null || untilHands === null) return pick(options);
 
     const distanceTo = (option: { position: SetPosition; tempo: SetTempo }) =>
-      spiker.position.distanceTo(approachStart(spiker, { pass, ...option, isFixed: false }));
+      spiker.position.distanceTo(approachStart(spiker, option));
     const reachable = options.filter((option) => {
       const { tempo } = option;
       const untilApproach =

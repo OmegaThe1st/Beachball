@@ -49,7 +49,11 @@ const CSS = `
   box-shadow:0 12px 40px rgba(0,0,0,0.35); }
 .menu-bar h1 { margin:0 8px 0 0; font-size:24px; }
 .menu-bar button { white-space:nowrap; }
-.menu-lessons { display:flex; flex:1; gap:8px; }
+/* The single lessons: a few at a time, and arrows that scroll to the next few. */
+.menu-lessons { display:flex; flex:1; min-width:0; align-items:center; gap:6px; }
+.menu-lessons-track { display:flex; flex:1; min-width:0; gap:8px; overflow:hidden; scroll-behavior:smooth; }
+.menu .menu-arrow { flex:none; width:36px; padding:13px 0; font-size:18px; line-height:1; }
+.menu .menu-arrow:disabled { opacity:0.25; cursor:default; background:rgba(255,255,255,0.12); }
 .menu-lessons[hidden], .menu-bar .menu-sound { display:none; }
 .menu-sound { display:flex; align-items:center; gap:14px; margin-top:4px; }
 .menu-sound button { flex:none; width:104px; padding:9px 0; font-size:13px; }
@@ -112,7 +116,19 @@ export class Menu {
     startHere.className = 'primary';
     const list = this.lessonList;
     list.className = 'menu-lessons';
-    list.append(...LESSONS.map(({ name }, index) => button(name, () => this.startLesson({ index, onlyOne: true }))));
+    const track = document.createElement('div');
+    track.className = 'menu-lessons-track';
+    track.append(...LESSONS.map(({ name }, index) => button(name, () => this.startLesson({ index, onlyOne: true }))));
+    const back = arrow('‹', 'Earlier lessons', () => track.scrollBy({ left: -track.clientWidth * 0.8 }));
+    const forward = arrow('›', 'More lessons', () => track.scrollBy({ left: track.clientWidth * 0.8 }));
+    // Each arrow only works while there is more to see on its side.
+    const updateArrows = () => {
+      back.disabled = track.scrollLeft <= 1;
+      forward.disabled = track.scrollLeft + track.clientWidth >= track.scrollWidth - 1;
+    };
+    track.addEventListener('scroll', updateArrows);
+    new ResizeObserver(updateArrows).observe(track);
+    list.append(back, track, forward);
     this.lessons = card('Tutorial', startHere, list, button('Back', () => this.open(this.title)));
     this.lessons.classList.add('menu-bar');
     this.showTutorialState();
@@ -246,6 +262,13 @@ function readTutorialDone(): boolean {
   } catch {
     return false;
   }
+}
+
+function arrow(text: string, label: string, onClick: () => void): HTMLButtonElement {
+  const element = button(text, onClick);
+  element.className = 'menu-arrow';
+  element.setAttribute('aria-label', label);
+  return element;
 }
 
 function button(text: string, onClick: () => void, note?: string): HTMLButtonElement {

@@ -7,6 +7,7 @@ const PITCH_DEG = 31;          // how far the camera looks down
 const FIELD_OF_VIEW_DEG = 36;  // vertical. Smaller = flatter, more zoomed-in perspective
 const FOLLOW_SIDEWAYS = 0.45;  // share of the player's sideways movement the camera follows
 const FOLLOW_RATE = 8;         // higher = the camera arrives sooner; it always starts and stops softly
+const ALSO_SHOW_MARGIN = 0.9; // m nearer the camera than an extra spot, for a ring around it
 const FOCUS_RATE = 4;          // slower, for zooming in on a focus and back out of it
 const FOCUS_EASE_SECONDS = 1;  // after a focus ends, the camera keeps the slow rate this long
 
@@ -34,7 +35,7 @@ export class GameCamera {
   private readonly velocity = new THREE.Vector3();
   private readonly offset = new THREE.Vector3();
   private readonly push = new THREE.Vector3();
-  private readonly mustSee = [0, 1, 2, 3, 4].map(() => new THREE.Vector3());
+  private readonly mustSee = [0, 1, 2, 3, 4, 5].map(() => new THREE.Vector3());
   private isPlaced = false;
   private sinceFocus = Infinity;
 
@@ -43,6 +44,8 @@ export class GameCamera {
    * until a sphere of `radius` around `point` fills the view.
    */
   focus: { point: THREE.Vector3; radius: number } | null = null;
+  /** One more spot on the sand to keep in view, such as a ring the tutorial sends the player to, or null. */
+  alsoShow: THREE.Vector3 | null = null;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW_DEG, aspect, 0.5, 200);
@@ -88,8 +91,9 @@ export class GameCamera {
 
   /** The focus and four points around it, across and up the view. */
   private collectFocus(point: THREE.Vector3, radius: number): void {
-    const [center, left, right, low, high] = this.mustSee;
+    const [center, left, right, low, high, extra] = this.mustSee;
     center.copy(point);
+    extra.copy(point);
     left.copy(point).addScaledVector(this.right, -radius);
     right.copy(point).addScaledVector(this.right, radius);
     low.copy(point).addScaledVector(this.up, -radius);
@@ -97,12 +101,15 @@ export class GameCamera {
   }
 
   private collectMustSee(player: PlayerState, ball: BallState): void {
-    const [near, farBaseline, highBall, head, ballPoint] = this.mustSee;
+    const [near, farBaseline, highBall, head, ballPoint, extra] = this.mustSee;
     const { x, y, z } = player.position;
     near.set(x, 0, Math.max(z + SPACE_BEHIND_PLAYER, NEAREST_VIEW_Z));
     farBaseline.set(x * FOLLOW_SIDEWAYS, 0, -HALF_LENGTH);
     highBall.set(x * FOLLOW_SIDEWAYS, USUAL_BALL_HEIGHT, 2);
     head.set(x, y + PLAYER_HEIGHT, z);
+    // Its near edge, with room for a ring around it. Without one, a point already in view.
+    if (this.alsoShow) extra.set(this.alsoShow.x, 0, this.alsoShow.z + ALSO_SHOW_MARGIN);
+    else extra.copy(head);
 
     // A dead ball no longer matters, so the camera goes back to the player.
     if (ball.landing !== null) {
