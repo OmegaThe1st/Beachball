@@ -14,7 +14,7 @@ const NOW_COLOR = '#4dff88';
 export class TimingLabel {
   private readonly element = document.createElement('div');
   private readonly anchor = new THREE.Vector3();
-  private shown: boolean | null = null; // isGo, or null while hidden
+  private shown: string | null = null; // the text, or null while hidden
 
   constructor(private readonly container: HTMLElement) {
     this.element.style.cssText =
@@ -25,10 +25,11 @@ export class TimingLabel {
 
   update(cue: TimingCue | null, player: PlayerState, camera: THREE.Camera): void {
     const isGo = cue?.isGo ?? null;
-    if (isGo !== this.shown) {
-      this.shown = isGo;
+    const key = cue ? cue.text : null;
+    if (key !== this.shown) {
+      this.shown = key;
       this.element.style.display = isGo === null ? 'none' : 'block';
-      this.element.textContent = isGo ? 'Dive!' : 'Wait';
+      this.element.textContent = cue?.text.replace(/[[\]]/g, '') ?? '';
       this.element.style.color = isGo ? NOW_COLOR : WAIT_COLOR;
     }
     if (isGo === null) return;

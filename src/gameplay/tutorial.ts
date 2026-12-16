@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { GameClock } from '../core/gameClock';
-import { BallState, BallTouch, CourtHalf, resetBall } from '../physics/ballState';
-import { BALL_RADIUS, HALF_WIDTH } from '../world/constants';
-import { DIVE, SERVE, TUTORIAL } from './actionConfig';
+import { BallState, BallTouch, CourtHalf, launchBall, resetBall } from '../physics/ballState';
+import { BALL_RADIUS, GRAVITY, HALF_WIDTH } from '../world/constants';
+import { BLOCK, CPU, DIVE, RECEIVE, SERVE, SET, TUTORIAL } from './actionConfig';
+import { flightSeconds, velocityToArrive } from './launchSolver';
 import { secondsToFallTo } from './ballPrediction';
 import { homeOf, judgeRally } from './match';
 import { ContactEvent, ContactVerdict, PlayerRole, PlayerState, placePlayer, setRole, sideSign } from './playerState';
@@ -22,9 +23,9 @@ export interface TutorialWorld {
 /** null = keep trying; 'done' = the lesson goal was reached; a string = what went wrong, in a few words. */
 type Verdict = null | 'done' | string;
 
-/** Wait for it, then go: game seconds until the moment to press, and whether it is now. */
+/** What to do right now, in a word or two, and whether this is the moment. */
 export interface TimingCue {
-  untilGo: number;
+  text: string;
   isGo: boolean;
 }
 
@@ -58,6 +59,8 @@ interface Lesson {
   judge(world: TutorialWorld, tutorial: Tutorial): Verdict;
   /** What the camera zooms in on right now, or null for the usual view. */
   focus?(world: TutorialWorld, tutorial: Tutorial): Focus | null;
+  /** Brings the ball, once, a moment after the try begins. */
+  feed?(world: TutorialWorld): void;
   /** Hides the ring where the ball would land. */
   hidesLanding?: boolean;
   /** Shows the set and attack indicators (set choice, approach spot, shots). Off until a lesson is about them. */
@@ -78,6 +81,53 @@ const PASS_FAULTS: Partial<Record<ContactVerdict, string>> = {
 /** Red's server serves, then stands still like everyone else. */
 function redServes({ opponents }: TutorialWorld): readonly PlayerState[] {
   return opponents[0].action.kind === 'serve' ? [opponents[0]] : [];
+}
+
+/** Red passes to its setter, as if it had received a serve, so that it sets and attacks. */
+function passToRedSetter({ opponents, ball }: TutorialWorld): void {
+  const [passer] = opponents;
+  const sign = sideSign(passer.half);
+  const { x, height, netDistance } = RECEIVE.target;
+  const from = { x: passer.position.x, y: RECEIVE.platform.height, z: passer.position.z };
+  const to = { x: sign * x, y: height, z: sign * netDistance };
+  resetBall(ball, from);
+  launchBall(ball, velocityToArrive(from, to, flightSeconds(from.y, RECEIVE.apexHeight.best, to.y)));
+  ball.lastTouch = { kind: 'receive', half: passer.half, by: passer, number: 1 };
+}
+
+/** Red sets and attacks; after the hit everyone on red stands still. */
+function redAttacks({ opponents, ball }: TutorialWorld): readonly PlayerState[] {
+  const touch = ball.lastTouch;
+  return touch?.half === opponents[0].half && touch.kind !== 'spike' ? opponents : [];
+}
+
+/** A red attack that never came over, or went out: try again. */
+function isRedAttackMiss({ human, ball }: TutorialWorld): boolean {
+  const { landing, lastTouch } = ball;
+  return landing !== null && lastTouch?.half !== human.half && (landing.half !== human.half || !landing.inBounds);
+}
+
+/**
+ * The block's two moments, measured like the CPU blocker's: hold while the set comes down, let go so the jump
+ * meets the spike. Both show a little early, to leave time to react.
+ */
+function blockCue({ human, ball }: TutorialWorld): TimingCue | null {
+  const touch = ball.lastTouch;
+  if (ball.landing !== null || touch === null || touch.half === human.half || touch.kind === 'spike') return null;
+  if (human.action.kind !== 'free' && human.action.kind !== 'block') return null;
+  if (human.action.kind === 'block' && human.action.phase !== 'load') return null;
+  const untilHit = touch.kind === 'set' ? secondsToFallTo(ball, SET.target.height) : null;
+  if (untilHit === null) return { text: 'Wait', isGo: false };
+  const untilJump = untilHit + CPU.block.spikeSeconds - Math.sqrt((2 * BLOCK.jumpHeight) / GRAVITY);
+  const { holdAt, letGoAt } = TUTORIAL.blockCue;
+  if (untilJump > holdAt) return { text: 'Wait', isGo: false };
+  if (untilJump > letGoAt) return { text: 'Hold [J]', isGo: false };
+  return untilJump > -TUTORIAL.blockCue.lateBy ? { text: 'Let go!', isGo: true } : null;
+}
+
+/** Where a straight spike from a middle set comes down: the spot of the dig. */
+function digSpot(half: CourtHalf): { x: number; z: number } {
+  return { x: SET.target.x.middle, z: sideSign(half) * TUTORIAL.digDepth };
 }
 
 /** A red serve that never reached the human's side: try again. */
@@ -238,6 +288,57 @@ export const LESSONS: readonly Lesson[] = [
       return 'Too far. Start running sooner, then press [L] to dive at it.';
     },
   },
+  {
+    name: 'Dig',
+    intro: [
+      'Now red attacks. Saving a spike is called a dig: the same pass as a receive, only much faster.',
+      "I've put you where the spike will go. Watch the ring around the ball, and press [Space] when it turns green.",
+    ],
+    text: "Stay where you are. Press [Space] when the ring around the ball turns green.",
+    isFast: true,
+    setup(world, tutorial) {
+      const { human, teammate } = world;
+      const spot = digSpot(human.half);
+      placePlayer(human, spot.x, spot.z);
+      placePlayer(teammate, -2.5, sideSign(human.half) * 6); // out of the spike's way
+      putBallAside(world);
+      tutorial.redShot = { isTip: false, aim: 0 }; // straight, at the player
+    },
+    feed: passToRedSetter,
+    cpus: redAttacks,
+    judge(world, { lastContact }) {
+      if (lastContact?.kind === 'receive') return 'done'; // any dig that keeps the ball up
+      if (world.ball.landing === null || world.ball.lastTouch === null) return null; // nothing played yet
+      if (isRedAttackMiss(world)) return 'Red missed that one. Here it comes again.';
+      return 'It got past you. Press [Space] as soon as the ring turns green.';
+    },
+  },
+  {
+    name: 'Block',
+    intro: [
+      'The best defence is at the net: jump with your hands up and the spike bounces straight back. That is a block.',
+      'Hold [J] to crouch, let go to jump. The label above you says when.',
+    ],
+    text: 'When it says HOLD, hold [J]. When it says LET GO, let go.',
+    isFast: true,
+    setup(world, tutorial) {
+      const { human, teammate } = world;
+      const sign = sideSign(human.half);
+      placePlayer(human, SET.target.x.middle, sign * TUTORIAL.blockStart); // at the net, in line with the spike
+      placePlayer(teammate, -2.5, sign * 6);
+      putBallAside(world);
+      tutorial.redShot = { isTip: false, aim: 0 };
+    },
+    feed: passToRedSetter,
+    cpus: redAttacks,
+    cue: blockCue,
+    judge(world, { lastContact }) {
+      if (lastContact?.kind === 'block') return 'done';
+      if (world.ball.landing === null || world.ball.lastTouch === null) return null; // nothing played yet
+      if (isRedAttackMiss(world)) return 'Red missed that one. Here it comes again.';
+      return 'It got past your hands. Hold [J] on HOLD, and let go on LET GO.';
+    },
+  },
 ];
 
 /**
@@ -291,8 +392,8 @@ function diveCue(world: TutorialWorld): TimingCue | null {
   const time = untilDiveHeight(world);
   if (time === null || world.human.action.kind !== 'free') return null;
   const { from, to } = TUTORIAL.diveGo;
-  if (time > from) return { untilGo: time - from, isGo: false };
-  return time >= to ? { untilGo: 0, isGo: true } : null;
+  if (time > from) return { text: 'Wait', isGo: false };
+  return time >= to ? { text: 'Dive!', isGo: true } : null;
 }
 
 /** A random ring in the player's half, far enough away to need a few steps. */
@@ -339,6 +440,9 @@ export class Tutorial {
   fade = 0;
   private successAge = 0; // real seconds since the last success
   private successSpeed = 1; // the game speed when it happened
+  /** The shot red's spiker always plays, or null for its own choice. */
+  redShot: { isTip: boolean; aim: -1 | 0 | 1 } | null = null;
+  private isFed = false;
   /** Where along the baseline red serves from, or null for anywhere. */
   redServeX: number | null = null;
   /** Whether the human's last hit was made in a dive. */
@@ -471,6 +575,10 @@ export class Tutorial {
       else this.retry();
       return;
     }
+    if (this.lesson.feed && !this.isFed && this.timer >= TUTORIAL.feedSeconds) {
+      this.isFed = true;
+      this.lesson.feed(this.world);
+    }
     // Should red's server ever not toss, toss for it, so a lesson can never wait forever.
     const server = this.world.opponents[0];
     const isStuck = server.action.kind === 'serve' && server.action.phase === 'hold' && this.timer > TUTORIAL.serveWaitSeconds;
@@ -587,6 +695,8 @@ export class Tutorial {
     this.lastContactWasDive = false;
     this.note = null;
     this.redServeX = null;
+    this.redShot = null;
+    this.isFed = false;
     this.guideAge = 0;
     this.target = null;
     this.isDemo = false;

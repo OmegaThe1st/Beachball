@@ -476,6 +476,11 @@ export const TUTORIAL = {
   // Seconds before the serve comes down to dive height: "DIVE!" shows from `from` to `to`. Presses from about 0.4
   // to 0.28 reach the ball from the lesson's start; the earlier end leaves time to react.
   diveGo: { from: 0.45, to: 0.27 },
+  // Seconds before the block's jump has to start: "Hold J" from holdAt, "Let go!" from letGoAt until lateBy after.
+  blockCue: { holdAt: 0.45, letGoAt: 0.16, lateBy: 0.1 },
+  digDepth: 5.7,     // m from the net: where the dig lesson's player stands, in front of the straight spike
+  blockStart: 0.9,   // m from the net: where the block lesson's player stands
+  feedSeconds: 0.8,  // game seconds into a try before a fed ball comes
   servedSpeed: 2,      // m/s toward the player: faster than any toss, so the ball has been served
   serveWaitSeconds: 3, // game seconds: a red server still holding the ball this long into a try is made to toss
   moveTargets: { count: 5, minDistance: 3, maxX: 3.2, nearZ: 1.3, farZ: 7.2 }, // m: the rings of the move lesson

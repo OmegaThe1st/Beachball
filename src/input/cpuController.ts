@@ -42,6 +42,8 @@ export class CpuController {
   serveX: number | null = null;
   /** Serves without its usual error, so every serve is a perfect one. */
   servesPerfectly = false;
+  /** Always this shot when it attacks, or null to pick one. */
+  fixedShot: { isTip: boolean; aim: -1 | 0 | 1 } | null = null;
   /** Presses for the serve's hit at exactly this lead, or null for its usual timing and error. */
   serveLead: number | null = null;
   /** What it has learned about one person's attacks, or null to read every attack fresh. */
@@ -433,7 +435,9 @@ export class CpuController {
     if (secondsSinceTakeoff(action) < 0 || ball.lastTouch?.kind !== 'set') return;
     // The shot is picked at takeoff and the aim held from then on, so the shoulders show it during the jump.
     if (this.shot?.action !== action) {
-      const shot = Math.random() < this.skill.shotSense ? this.openShot() : { isTip: false, aim: pick(usefulAims(ball.position.x)) };
+      const shot =
+        this.fixedShot ??
+        (Math.random() < this.skill.shotSense ? this.openShot() : { isTip: false, aim: pick(usefulAims(ball.position.x)) });
       this.shot = { action, ...shot };
     }
     player.commands.moveX = this.shot.aim; // held until the hand meets the ball

@@ -174,14 +174,15 @@ function switchMode(newMode: GameMode | null): void {
     tutorial.stop();
     opponentController.serveX = null;
     opponentController.serveLead = null;
-    for (const controller of [cpuController, humanCpu]) controller.setPosition = controller.setTempo = null;
+    opponentController.fixedShot = null;
+    for (const controller of [cpuController, humanCpu, opponentSetterController]) controller.setPosition = controller.setTempo = null;
     cpuController.skill = CPU_SKILL.medium;
   }
   if (newMode === 'tutorial') {
     // Without errors and with a fixed set, so the lessons feed the same balls and the demo rally is the same each time.
     for (const controller of tutorialControllers.values()) controller.skill = TUTORIAL_CPU_SKILL;
     opponentController.serveLead = TUTORIAL.cpuServeLead;
-    for (const controller of [cpuController, humanCpu]) {
+    for (const controller of [cpuController, humanCpu, opponentSetterController]) {
       controller.setPosition = 'middle';
       controller.setTempo = 'slow';
     }
@@ -236,6 +237,7 @@ startGameLoop(
       // The lesson says which players the CPU runs right now, to feed balls or to show something. The others wait.
       const acting = tutorial.cpuPlayers;
       opponentController.serveX = tutorial.redServeX; // before the controllers, which pick the serving spot
+      opponentController.fixedShot = tutorial.redShot;
       // While the coach talks, Space turns the page and must not also make the player receive.
       if (tutorial.pages !== null) {
         human.commands.moveX = human.commands.moveZ = 0;
