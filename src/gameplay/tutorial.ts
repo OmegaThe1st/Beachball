@@ -66,6 +66,8 @@ interface Lesson {
   feed?(world: TutorialWorld): void;
   /** Where a big arrow points right now, or null: the place to go to. Shown also while the player reads. */
   pointer?(world: TutorialWorld, tutorial: Tutorial): THREE.Vector3 | null;
+  /** Red plays with its real skill instead of the tutorial's faultless one. */
+  playsForReal?: boolean;
   /** Hides the ring where the ball would land. */
   hidesLanding?: boolean;
   /** Shows the set and attack indicators (set choice, approach spot, shots). Off until a lesson is about them. */
@@ -562,7 +564,86 @@ export const LESSONS: readonly Lesson[] = [
       return 'Too far. Start running sooner, then press [L] to dive at it.';
     },
   },
+  {
+    name: 'Free ball',
+    intro: [
+      'Sometimes the first two touches go wrong and nobody can spike. Then the third touch just sends the ball over: a free ball.',
+      'It is high and easy, so the other team gets a gift. But it keeps the rally alive. Play it like a receive, with [Space].',
+    ],
+    text: "Your setter's ball went off. It's the third touch: press [Space] when the label says NOW to send it over.",
+    role: 'spiker',
+    speed: TUTORIAL.freeBall.speed,
+    cue: freeBallCue,
+    setup(world) {
+      const { human, teammate } = world;
+      const sign = sideSign(human.half);
+      const { player, setter } = TUTORIAL.freeBall;
+      placePlayer(human, sign * player.x, sign * player.depth);
+      placePlayer(teammate, sign * setter.x, sign * setter.depth);
+      putBallAside(world);
+    },
+    feed: badSecondTouch,
+    judge({ human, ball }, { lastContact }) {
+      if (ball.landing === null || ball.lastTouch === null) return null;
+      if (lastContact?.kind === 'receive') {
+        return ball.landing.half !== human.half ? 'done' : 'It did not get over. Press [Space] when the label says NOW.';
+      }
+      return 'The ball dropped. Stay under it and press [Space] when the label says NOW.';
+    },
+  },
+  {
+    // Everything together: red serves and everyone plays for real, a little slowed down.
+    name: 'Play a point',
+    intro: [
+      "Last one: a real rally. Red serves, everyone plays for real, and all your guides stay on. You're the spiker.",
+      'Receive, let your setter set, attack, defend. Win the point!',
+    ],
+    text: 'Win the point! Receive with [Space], attack with [J], block with [J] at the net.',
+    outro: [
+      "That's the whole game! Pick your role and play a match from the start screen. Good luck on the sand!",
+    ],
+    role: 'spiker',
+    playsForReal: true,
+    showsAttack: true,
+    speed: TUTORIAL.point.speed,
+    setup({ opponents, ball }) {
+      startServe(opponents[0], ball);
+    },
+    cpus: ({ teammate, opponents }) => [teammate, ...opponents],
+    judge({ ball }, tutorial) {
+      if (ball.landing === null) return null;
+      const point = judgeRally(ball);
+      if (point?.winner === 'human') return 'done';
+      // Not forever: after a few lost rallies the lesson ends anyway.
+      if (tutorial.failures + 1 >= TUTORIAL.point.maxTries) {
+        tutorial.note = 'Red won that one, but that was a real rally. Well played!';
+        return 'done';
+      }
+      return `${point ? point.reason : 'The ball is down'}: red wins this one. Again!`;
+    },
+  },
 ];
+
+/** The setter's second touch goes off toward the back, so the player has to play the third over the net. */
+function badSecondTouch({ human, teammate, ball }: TutorialWorld): void {
+  const from = { x: teammate.position.x, y: RECEIVE.platform.height, z: teammate.position.z };
+  const to = { x: human.position.x, y: RECEIVE.platform.height, z: human.position.z };
+  resetBall(ball, from);
+  launchBall(ball, velocityToArrive(from, to, flightSeconds(from.y, TUTORIAL.freeBall.apexHeight, to.y)));
+  ball.lastTouch = { kind: 'receive', half: teammate.half, by: teammate, number: 2 };
+}
+
+/** The receive's moment for the third touch: wait while it is high, NOW while a press plays it well. */
+function freeBallCue({ human, ball }: TutorialWorld): TimingCue | null {
+  const touch = ball.lastTouch;
+  if (human.action.kind !== 'free' || ball.landing !== null || touch?.half !== human.half || touch.number !== 2) return null;
+  if (ball.velocity.y > 0) return { text: 'Wait', isGo: false };
+  const lead = secondsToFallTo(ball, RECEIVE.platform.height);
+  if (lead === null) return null;
+  const { perfectFrom, perfectTo } = RECEIVE.timing;
+  if (lead > perfectTo + TUTORIAL.freeBall.reactionSeconds) return { text: 'Wait', isGo: false };
+  return lead >= perfectFrom ? { text: 'Now!', isGo: true } : null;
+}
 
 /**
  * Captions each touch of the demo rally and then the point, and holds the picture still for a moment on each,
@@ -705,6 +786,8 @@ export class Tutorial {
   private next: 'retry' | 'lesson' = 'retry';
   /** Successes so far in this lesson. A failure does not take one away. */
   successes = 0;
+  /** Failed tries so far in this lesson. */
+  failures = 0;
   private onlyOne = false;
 
   constructor(
@@ -849,6 +932,7 @@ export class Tutorial {
     const verdict = this.lesson.judge(this.world, this);
     if (verdict === null) return;
     if (verdict !== 'done') {
+      this.failures += 1;
       this.show(verdict, false, 'retry');
       return;
     }
@@ -925,6 +1009,7 @@ export class Tutorial {
     this.lessonIndex = index;
     this.isOutro = false;
     this.successes = 0;
+    this.failures = 0;
     const { role, intro } = this.lesson;
     if (role) {
       setRole(this.world.human, role);

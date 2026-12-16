@@ -496,6 +496,17 @@ export const TUTORIAL = {
   demoFreezeSeconds: 1.6, // ...and stops this long (real seconds) on each touch and on the point, to read the caption
   pointSeconds: 1,     // game seconds the point of that rally is shown before the rules
   dive: { serveX: 1.6, playerX: 2 }, // m from the middle: the dive lesson's serve and the player, on opposite sides
+  freeBall: {
+    speed: 0.75,
+    player: { x: 1.8, depth: 5.5 }, // m: where the player waits for the off ball (x mirrored on the other half)
+    setter: { x: -1.2, depth: 2 },  // m: where the setter played it from
+    apexHeight: 4.5,                // m: how high the off ball goes, which gives time to read it
+    reactionSeconds: 0.1,           // NOW shows this much before the best moment, to react
+  },
+  point: {
+    speed: 0.8,   // the real rally at the end, a little slowed down
+    maxTries: 3,  // after this many lost rallies the lesson ends anyway
+  },
   // The set lesson: slowed down, one set asked for each try, from the start of left and slow to two of each key.
   setLesson: {
     speed: 0.5,

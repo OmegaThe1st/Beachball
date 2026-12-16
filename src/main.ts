@@ -242,6 +242,9 @@ startGameLoop(
       opponentController.fixedShot = tutorial.redShot;
       cpuController.setTempo = tutorial.blueTempo;
       cpuController.setPosition = tutorial.bluePosition;
+      // Red plays faultlessly to feed the lessons, but with the easy skill in the real rally at the end.
+      const redSkill = tutorial.lesson.playsForReal ? CPU_SKILL.easy : TUTORIAL_CPU_SKILL;
+      opponentController.skill = opponentSetterController.skill = redSkill;
       // While the coach talks, Space turns the page and must not also make the player receive.
       if (tutorial.pages !== null || tutorial.isReading || isSpaceForCoach) {
         human.commands.moveX = human.commands.moveZ = 0;
