@@ -8,7 +8,7 @@ import { PlayerVisual } from './entities/player';
 import { KeyboardInput } from './input/keyboard';
 import { HumanController } from './input/humanController';
 import { CpuController } from './input/cpuController';
-import { CPU, CPU_SKILL, TUTORIAL, TUTORIAL_CPU_SKILL } from './gameplay/actionConfig';
+import { CPU, CPU_SKILL, TUTORIAL, TUTORIAL_BLOCKER_SKILL, TUTORIAL_CPU_SKILL } from './gameplay/actionConfig';
 import { isLandingDive } from './gameplay/dive';
 import { Habits } from './gameplay/habits';
 import { Match } from './gameplay/match';
@@ -33,7 +33,6 @@ import { createMatchSummary } from './ui/matchSummary';
 import { Scoreboard, TEAMS } from './ui/scoreboard';
 import { SetChoicePanel } from './ui/setChoicePanel';
 import { TutorialPanel } from './ui/tutorialPanel';
-import { TimingFlash } from './ui/timingFlash';
 import { ScreenFade } from './ui/screenFade';
 import { TimingLabel } from './ui/timingLabel';
 import { createSoundControl } from './ui/soundControl';
@@ -91,7 +90,6 @@ const scoreboard = new Scoreboard();
 const sounds = new GameSounds();
 const tutorialMarker = new TutorialMarker();
 const tutorialPanel = new TutorialPanel();
-const timingFlash = new TimingFlash();
 const screenFade = new ScreenFade(TUTORIAL.transition.fadeSeconds);
 const timingLabel = new TimingLabel(container);
 scene.add(ballVisual.object, landingMarker.object, attackGuide.object, contactEffects.object, tutorialMarker.object);
@@ -175,6 +173,7 @@ function switchMode(newMode: GameMode | null): void {
     opponentController.serveX = null;
     opponentController.serveLead = null;
     opponentController.fixedShot = null;
+    opponentSetterController.blockAim = null;
     for (const controller of [cpuController, humanCpu, opponentSetterController]) controller.setPosition = controller.setTempo = null;
     cpuController.skill = CPU_SKILL.medium;
   }
@@ -243,10 +242,13 @@ startGameLoop(
       cpuController.setTempo = tutorial.blueTempo;
       cpuController.setPosition = tutorial.bluePosition;
       // Red plays faultlessly to feed the lessons, but with the easy skill in the real rally at the end.
-      const redSkill = tutorial.lesson.playsForReal ? CPU_SKILL.easy : TUTORIAL_CPU_SKILL;
-      opponentController.skill = opponentSetterController.skill = redSkill;
-      // While the coach talks, Space turns the page and must not also make the player receive.
-      if (tutorial.pages !== null || tutorial.isReading || isSpaceForCoach) {
+      const { playsForReal, redBlocks } = tutorial.lesson;
+      opponentController.skill = playsForReal ? CPU_SKILL.easy : TUTORIAL_CPU_SKILL;
+      opponentSetterController.skill = playsForReal ? CPU_SKILL.easy : redBlocks ? TUTORIAL_BLOCKER_SKILL : TUTORIAL_CPU_SKILL;
+      opponentSetterController.blockAim = redBlocks ? 0 : null; // in line with a straight spike
+      // While the coach talks, Space turns the page and must not also make the player receive. A lesson may also
+      // keep the player still until it is time to move.
+      if (tutorial.pages !== null || tutorial.isReading || isSpaceForCoach || tutorial.holdsPlayer) {
         human.commands.moveX = human.commands.moveZ = 0;
         human.commands.clearQueue();
       } else if (!acting.includes(human)) {
@@ -296,10 +298,10 @@ startGameLoop(
     gameCamera.update(human, ballState, deltaSeconds);
     const showsAttack = mode !== 'tutorial' || tutorial.showsAttack;
     attackGuide.showAttack = showsAttack;
+    attackGuide.showPerfectServe = mode === 'tutorial' && tutorial.lesson.wantsPerfectServe === true;
     attackGuide.update(human, ballState, viewDebug.activeCamera(), deltaSeconds);
     const cue = mode === 'tutorial' ? tutorial.cue : null;
     timingLabel.update(cue, human, gameCamera.camera);
-    timingFlash.update(attackGuide.isTutorialNow || cue?.isGo === true);
     contactEffects.update(gameCamera.camera, deltaSeconds);
     contactPopup.update(gameCamera.camera, deltaSeconds);
     choiceLabel.update(human, ballState, gameCamera.camera, showsAttack);

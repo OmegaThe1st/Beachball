@@ -473,9 +473,10 @@ export const TUTORIAL = {
   // The CPU's serves in the tutorial: a clean hit a little late, never perfect, so they never float (which
   // would swerve a random way) and every fed serve and the demo rally go the same way each time.
   cpuServeLead: 0.04,
-  // Seconds before the serve comes down to dive height: "DIVE!" shows from `from` to `to`. Presses from about 0.4
-  // to 0.28 reach the ball from the lesson's start; the earlier end leaves time to react.
-  diveGo: { from: 0.45, to: 0.27 },
+  // Game seconds before the serve comes down to dive height: "DIVE!" shows from `from` to `to`. In a headless run
+  // of the lesson, a player who starts running 0.2 to 0.35 s after the serve reaches the ball by diving anywhere in
+  // this window, and not by running alone.
+  diveGo: { from: 0.4, to: 0.2 },
   // Seconds before the block's jump has to start: "Hold J" from holdAt, "Let go!" from letGoAt until lateBy after.
   blockCue: { holdAt: 0.45, letGoAt: 0.16, lateBy: 0.1 },
   digDepth: 5.7,     // m from the net: where the dig lesson's player stands, in front of the straight spike
@@ -495,13 +496,19 @@ export const TUTORIAL = {
   demoTimeScale: 0.7,  // the rally in the basics is a little slow...
   demoFreezeSeconds: 1.6, // ...and stops this long (real seconds) on each touch and on the point, to read the caption
   pointSeconds: 1,     // game seconds the point of that rally is shown before the rules
-  dive: { serveX: 1.6, playerX: 2 }, // m from the middle: the dive lesson's serve and the player, on opposite sides
+  // The dive lesson: serve and player this far from the middle (m), on opposite sides, far enough apart that
+  // running alone comes up short. One speed for every try, since slow motion would let a runner get there.
+  dive: { serveX: 2.8, playerX: 2.8, speed: 0.6, repeats: 2 },
   freeBall: {
     speed: 0.75,
     player: { x: 1.8, depth: 5.5 }, // m: where the player waits for the off ball (x mirrored on the other half)
     setter: { x: -1.2, depth: 2 },  // m: where the setter played it from
     apexHeight: 4.5,                // m: how high the off ball goes, which gives time to read it
     reactionSeconds: 0.1,           // NOW shows this much before the best moment, to react
+  },
+  angled: {
+    speed: 0.75,       // the angled spike and the tip lessons
+    aims: [-1, 1] as const, // left, then right
   },
   point: {
     speed: 0.8,   // the real rally at the end, a little slowed down
@@ -550,3 +557,6 @@ export const TUTORIAL_CPU_SKILL: CpuSkill = {
   serveError: 0,
   adapt: 0,
 };
+
+/** The tip lesson's blocker: always there, in line and in time. */
+export const TUTORIAL_BLOCKER_SKILL: CpuSkill = { ...TUTORIAL_CPU_SKILL, block: { chance: 1, lineUpError: 0, jumpError: 0 } };

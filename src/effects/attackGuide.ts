@@ -36,6 +36,8 @@ export class AttackGuide {
   showTutorialTiming = false;
   /** The attack's own guides: where to start the approach, the hit's ring, the other team's shots. */
   showAttack = true;
+  /** The serve's ring is green only in the perfect window, the one that floats (the tutorial's float serve). */
+  showPerfectServe = false;
 
   private readonly spot = createFlatMesh(new THREE.RingGeometry(SPOT_RADIUS * 0.82, SPOT_RADIUS, 40));
   private readonly approachRing = createFlatMesh(new THREE.RingGeometry(SPOT_RADIUS * 0.93, SPOT_RADIUS, 40));
@@ -44,8 +46,6 @@ export class AttackGuide {
     new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, depthTest: false }),
   );
   private readonly shots = new ShotMarks();
-  /** A tutorial ring is green this frame: the moment to press. */
-  isTutorialNow = false;
 
   constructor() {
     this.spot.material.opacity = 0.9;
@@ -56,7 +56,6 @@ export class AttackGuide {
     this.shots.object.visible = this.showAttack;
     if (this.showAttack) this.shots.update(player, ball, deltaSeconds);
     for (const mesh of [this.spot, this.approachRing, this.ballRing]) mesh.visible = false;
-    this.isTutorialNow = false;
     if (ball.landing !== null) return;
     if (player.action.kind === 'spike') {
       if (this.showAttack) this.guideHit(player, player.action, ball, camera);
@@ -75,7 +74,6 @@ export class AttackGuide {
     this.spot.visible = true;
     this.spot.position.set(start.x, this.spot.position.y, start.z);
     this.spot.material.color.set(isNow ? NOW_COLOR : WAIT_COLOR);
-    this.isTutorialNow = this.showTutorialTiming && isNow;
     if (wait > CLOSING_SECONDS || wait < -APPROACH_TOLERANCE) return;
     this.approachRing.position.copy(this.spot.position);
     closeRing(this.approachRing, 1, wait, isNow);
@@ -97,7 +95,6 @@ export class AttackGuide {
     this.ballRing.quaternion.copy(camera.quaternion);
     const isNow = isInAir && arrival >= perfectFrom && arrival <= perfectTo;
     closeRing(this.ballRing, ball.radius * BALL_RING_SIZE, wait, isNow);
-    this.isTutorialNow = this.showTutorialTiming && isNow;
   }
 
   /** Closes on the middle of the perfect window; green through the whole clean one. Lead is as in the serve. */
@@ -110,9 +107,9 @@ export class AttackGuide {
     if (wait > CLOSING_SECONDS) return;
     this.ballRing.position.copy(ball.position);
     this.ballRing.quaternion.copy(camera.quaternion);
-    const isNow = lead >= perfectFrom && lead <= perfectTo;
+    const [from, to] = this.showPerfectServe ? [SERVE.perfect.from, SERVE.perfect.to] : [perfectFrom, perfectTo];
+    const isNow = lead >= from && lead <= to;
     closeRing(this.ballRing, ball.radius * BALL_RING_SIZE, wait, isNow);
-    this.isTutorialNow = isNow;
   }
 
   /**
@@ -134,7 +131,6 @@ export class AttackGuide {
     this.ballRing.quaternion.copy(camera.quaternion);
     const isNow = lead >= perfectFrom && lead <= perfectTo;
     closeRing(this.ballRing, ball.radius * BALL_RING_SIZE, wait, isNow);
-    this.isTutorialNow = isNow;
     return true;
   }
 }

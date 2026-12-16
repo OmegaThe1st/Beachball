@@ -1,6 +1,7 @@
 import { DIFFICULTIES, Difficulty } from '../gameplay/actionConfig';
 import { PlayerRole } from '../gameplay/playerState';
-import { LESSONS } from '../gameplay/tutorial';
+import { COACH_NAME, LESSONS } from '../gameplay/tutorial';
+import { COACH_SVG } from './tutorialPanel';
 
 /**
  * match: just the game. practice: the same game with the debug tools, no score and no automatic next serve.
@@ -33,26 +34,39 @@ const CSS = `
 .menu button { font:inherit; color:inherit; border:0; border-radius:12px; padding:13px 16px; cursor:pointer;
   background:rgba(255,255,255,0.12); }
 .menu button:hover { background:rgba(255,255,255,0.22); }
-.menu button:focus-visible { outline:3px solid #7fe3ff; outline-offset:2px; }
+/* Keyboard focus: the hover color, no ring. */
+.menu button:focus-visible { outline:none; background:rgba(255,255,255,0.22); }
 .menu button small { display:block; margin-top:2px; font-size:12px; font-weight:500; opacity:0.75; }
 .menu .primary, .menu [aria-pressed=true] { background:#ffe066; color:#101828; }
-.menu .primary:hover, .menu [aria-pressed=true]:hover { background:#ffeb99; }
+.menu .primary:hover, .menu [aria-pressed=true]:hover, .menu .primary:focus-visible { background:#ffeb99; }
 .menu-choice { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:8px; margin:0 0 8px; padding:0; border:0; }
 .menu-choice legend { padding:0 0 6px; font-size:13px; opacity:0.8; }
 .menu-choice button { padding-inline:8px; }
 /* The tutorial's menu: the card flies from the middle to a wide bar at the top, so the court shows below it. */
 .menu:has(.menu-bar) { background:rgba(16,24,40,0.15); }
-.menu-card.menu-bar { position:fixed; left:50%; top:16px; transform:translateX(-50%); width:min(920px,96vw);
+.menu-card.menu-bar { position:fixed; left:50%; top:16px; transform:translateX(-50%); width:min(1240px,97vw);
   display:flex; align-items:center; gap:10px; padding:14px 18px; }
 /* An empty card that moves from the last screen's place to the bar's, while the bar itself waits to fade in. */
 .menu-ghost { position:fixed; z-index:11; border-radius:20px; background:rgba(16,24,40,0.88); pointer-events:none;
   box-shadow:0 12px 40px rgba(0,0,0,0.35); }
-.menu-bar h1 { margin:0 8px 0 0; font-size:24px; }
+.menu-card.menu-bar { background:rgba(16,24,40,0.92); box-shadow:none; }
+.menu-bar h1 { margin:0; font-size:22px; line-height:1.1; text-align:left; }
 .menu-bar button { white-space:nowrap; }
+.menu-tutorial-head { display:flex; align-items:center; gap:10px; flex:none; margin-right:4px; }
+.menu-tutorial-head svg { display:block; width:44px; height:auto; }
+.menu-tutorial-head small { display:block; margin-top:2px; font-size:12px; font-weight:500; opacity:0.7; }
+.menu .menu-start { padding:13px 20px; }
+.menu .menu-ghost-button { background:transparent; border:1px solid rgba(255,255,255,0.2); }
+.menu-tutorial-note { flex:1; font-size:13px; font-weight:500; opacity:0.75; }
+.menu-tutorial-note[hidden] { display:none; }
+/* A lesson: a number (or a star for a bonus) in a small round badge, then its name. */
+.menu .menu-lesson { display:flex; align-items:center; gap:7px; padding:9px 13px 9px 9px; font-size:14px; border-radius:999px; }
+.menu-lesson b { display:grid; place-items:center; width:22px; height:22px; border-radius:50%; font-size:12px;
+  background:rgba(255,255,255,0.16); }
 /* The single lessons: a few at a time, and arrows that scroll to the next few. */
 .menu-lessons { display:flex; flex:1; min-width:0; align-items:center; gap:6px; }
 .menu-lessons-track { display:flex; flex:1; min-width:0; gap:8px; overflow:hidden; scroll-behavior:smooth; }
-.menu .menu-arrow { flex:none; width:36px; padding:13px 0; font-size:18px; line-height:1; }
+.menu .menu-arrow { flex:none; width:34px; height:34px; padding:0; border-radius:50%; font-size:20px; line-height:1; }
 .menu .menu-arrow:disabled { opacity:0.25; cursor:default; background:rgba(255,255,255,0.12); }
 .menu-lessons[hidden], .menu-bar .menu-sound { display:none; }
 .menu-sound { display:flex; align-items:center; gap:14px; margin-top:4px; }
@@ -75,6 +89,7 @@ export class Menu {
   private readonly tutorialButton: HTMLButtonElement;
   private readonly playButton: HTMLButtonElement;
   private readonly lessonList = document.createElement('div');
+  private readonly tutorialNote = document.createElement('div');
   /** Only in the tutorial, and only here, so it cannot be pressed by accident. */
   private readonly skipButton = button('Skip lesson', () => {
     this.actions.skipLesson();
@@ -112,13 +127,17 @@ export class Menu {
       button('Practice', () => this.start('practice'), 'With all the testing tools'),
     );
     // Single lessons only show once the whole tutorial has been run.
-    const startHere = button('Start here', () => this.startLesson({ index: 0, onlyOne: false }));
-    startHere.className = 'primary';
+    const startHere = button('▶  Start here', () => this.startLesson({ index: 0, onlyOne: false }));
+    startHere.className = 'primary menu-start';
     const list = this.lessonList;
     list.className = 'menu-lessons';
     const track = document.createElement('div');
     track.className = 'menu-lessons-track';
-    track.append(...LESSONS.map(({ name }, index) => button(name, () => this.startLesson({ index, onlyOne: true }))));
+    track.append(
+      ...LESSONS.map(({ name, isBonus }, index) => lessonButton(isBonus ? '★' : String(index + 1), name, isBonus === true, () =>
+        this.startLesson({ index, onlyOne: true }),
+      )),
+    );
     const back = arrow('‹', 'Earlier lessons', () => track.scrollBy({ left: -track.clientWidth * 0.8 }));
     const forward = arrow('›', 'More lessons', () => track.scrollBy({ left: track.clientWidth * 0.8 }));
     // Each arrow only works while there is more to see on its side.
@@ -129,8 +148,25 @@ export class Menu {
     track.addEventListener('scroll', updateArrows);
     new ResizeObserver(updateArrows).observe(track);
     list.append(back, track, forward);
-    this.lessons = card('Tutorial', startHere, list, button('Back', () => this.open(this.title)));
-    this.lessons.classList.add('menu-bar');
+    // The coach and what the tutorial is, the start, then the single lessons (or, before the first run, a note).
+    const mainCount = LESSONS.filter((each) => !each.isBonus).length;
+    const head = document.createElement('div');
+    head.className = 'menu-tutorial-head';
+    head.innerHTML = COACH_SVG;
+    const heading = document.createElement('div');
+    const title = document.createElement('h1');
+    title.textContent = 'Tutorial';
+    const subtitle = document.createElement('small');
+    subtitle.textContent = `With ${COACH_NAME} · ${mainCount} lessons · about 5 min`;
+    heading.append(title, subtitle);
+    head.append(heading);
+    this.tutorialNote.className = 'menu-tutorial-note';
+    this.tutorialNote.textContent = 'Short lessons, from the serve to a real point. After your first run you can replay any lesson, and try the bonus ones.';
+    const backButton = button('Back', () => this.open(this.title));
+    backButton.className = 'menu-ghost-button';
+    this.lessons = document.createElement('div');
+    this.lessons.className = 'menu-card menu-bar';
+    this.lessons.append(head, startHere, list, this.tutorialNote, backButton);
     this.showTutorialState();
     this.pause = card(
       'Paused',
@@ -191,6 +227,7 @@ export class Menu {
   /** Before the first full run the tutorial is the suggested start, and it has no single lessons yet. */
   private showTutorialState(): void {
     this.lessonList.hidden = !this.isTutorialDone;
+    this.tutorialNote.hidden = this.isTutorialDone;
     this.tutorialButton.className = this.isTutorialDone ? '' : 'primary';
     this.playButton.className = this.isTutorialDone ? 'primary' : '';
   }
@@ -262,6 +299,17 @@ function readTutorialDone(): boolean {
   } catch {
     return false;
   }
+}
+
+/** A lesson in the list: its number (or a star) in a badge, then its name. */
+function lessonButton(badge: string, name: string, isBonus: boolean, onClick: () => void): HTMLButtonElement {
+  const element = button('', onClick);
+  element.className = 'menu-lesson';
+  const mark = document.createElement('b');
+  mark.textContent = badge;
+  element.append(mark, name);
+  element.title = isBonus ? `Bonus lesson: ${name}` : `Lesson ${badge}: ${name}`;
+  return element;
 }
 
 function arrow(text: string, label: string, onClick: () => void): HTMLButtonElement {

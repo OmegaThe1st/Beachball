@@ -20,11 +20,12 @@ const CSS = `
 .centered .tutorial-coach { width:120px; font-size:13px; }
 .tutorial-coach svg { display:block; width:100%; height:auto; filter:drop-shadow(0 4px 8px rgba(0,0,0,0.35)); }
 .tutorial-bubble { position:relative; flex:1; min-height:0; padding:9px 16px; border-radius:14px; display:grid;
-  gap:5px; align-content:start; background:rgba(16,24,40,0.82);
+  gap:5px; align-content:start; background:rgba(16,24,40,0.96); border:1px solid rgba(255,255,255,0.1);
+  box-shadow:0 4px 12px rgba(0,0,0,0.25);
   transition:min-height .6s ease-in-out, padding .6s ease-in-out; }
 .centered .tutorial-bubble { min-height:250px; padding:18px 20px; gap:10px; font-size:17px; }
 .tutorial-bubble::before { content:''; position:absolute; left:-9px; top:30px; border:9px solid transparent;
-  border-left:0; border-right-color:rgba(16,24,40,0.82); }
+  border-left:0; border-right-color:rgba(16,24,40,0.96); }
 .tutorial-head { font-size:12px; display:flex; align-items:center; gap:10px; }
 .tutorial-head > :first-child { opacity:0.7; }
 .tutorial-count { padding:1px 9px; border-radius:999px; background:#ffe066; color:#101828; font-weight:800; }
@@ -38,7 +39,7 @@ const CSS = `
 `;
 
 // An original coach: cap, whistle, team polo. The mouth is animated while the text is typed out.
-const COACH_SVG = `
+export const COACH_SVG = `
 <svg viewBox="0 0 80 96" aria-hidden="true">
   <path d="M6 96 C8 74 22 67 40 67 C58 67 72 74 74 96 Z" fill="#ff7a45"/>
   <path d="M32 67 L40 78 L48 67 Z" fill="#fff"/>
@@ -148,7 +149,8 @@ export class TutorialPanel {
     if (key === this.headShown) return;
     this.headShown = key;
     const name = document.createElement('span');
-    name.textContent = `Lesson ${lessonIndex + 1} of ${LESSONS.length} · ${lesson.name}`;
+    const mainCount = LESSONS.filter((each) => !each.isBonus).length;
+    name.textContent = lesson.isBonus ? `Bonus lesson · ${lesson.name}` : `Lesson ${lessonIndex + 1} of ${mainCount} · ${lesson.name}`;
     const parts: (HTMLElement | string)[] = [name];
     if (isPlaying && goal > 1) parts.push(pill('tutorial-count', `${Math.min(successes, goal)} / ${goal}`));
     if (isPlaying && speed < 1) parts.push(pill('tutorial-speed', `Speed ${Math.round(speed * 100)}%`));

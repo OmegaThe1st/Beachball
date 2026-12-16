@@ -44,6 +44,8 @@ export class CpuController {
   servesPerfectly = false;
   /** Always this shot when it attacks, or null to pick one. */
   fixedShot: { isTip: boolean; aim: -1 | 0 | 1 } | null = null;
+  /** The shot it always blocks, if that shot is possible, or null for its own guess. */
+  blockAim: -1 | 0 | 1 | null = null;
   /** Presses for the serve's hit at exactly this lead, or null for its usual timing and error. */
   serveLead: number | null = null;
   /** What it has learned about one person's attacks, or null to read every attack fresh. */
@@ -204,7 +206,8 @@ export class CpuController {
     if (x === null || untilHit === null) return spot; // not set yet, or too late: a loaded jump goes off now
 
     const aims = usefulAims(x);
-    const aim = aims[weightedIndex(this.aimWeights(touch, x, aims), guess)];
+    const aim =
+      this.blockAim !== null && aims.includes(this.blockAim) ? this.blockAim : aims[weightedIndex(this.aimWeights(touch, x, aims), guess)];
     const side = HALF_WIDTH - PLAYER_RADIUS;
     spot.x = THREE.MathUtils.clamp(crossingX(x, shotTarget(touch.half, x, aim)) + errorX, -side, side);
 

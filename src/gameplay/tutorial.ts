@@ -8,7 +8,7 @@ import { secondsToFallTo } from './ballPrediction';
 import { homeOf, judgeRally } from './match';
 import { ContactEvent, ContactVerdict, PlayerRole, PlayerState, placePlayer, setRole, sideSign } from './playerState';
 import { startServe } from './serve';
-import { approachStart, availableSet, secondsUntilApproach, takeoffSpot } from './spike';
+import { Aim, aimOf, approachStart, availableSet, secondsSinceTakeoff, secondsUntilApproach, takeoffSpot } from './spike';
 
 /** The coach who talks the player through the lessons. */
 export const COACH_NAME = 'Coach Kai';
@@ -66,6 +66,16 @@ interface Lesson {
   feed?(world: TutorialWorld): void;
   /** Where a big arrow points right now, or null: the place to go to. Shown also while the player reads. */
   pointer?(world: TutorialWorld, tutorial: Tutorial): THREE.Vector3 | null;
+  /** Not part of the full run: a short extra lesson, picked from the list. */
+  isBonus?: boolean;
+  /** The serve ring is green only in the perfect window, the one that floats. */
+  wantsPerfectServe?: boolean;
+  /** The player cannot move or press anything while this is true. */
+  holdsPlayer?(world: TutorialWorld): boolean;
+  /** Red's blocker blocks every time, in line with a straight spike. */
+  redBlocks?: boolean;
+  /** The word of praise for a success, instead of Perfect or Good, or null for those. */
+  praise?(tutorial: Tutorial): string | null;
   /** Red plays with its real skill instead of the tutorial's faultless one. */
   playsForReal?: boolean;
   /** Hides the ring where the ball would land. */
@@ -84,6 +94,14 @@ const PASS_FAULTS: Partial<Record<ContactVerdict, string>> = {
   late: 'Late: the pass went flat. Press a little sooner.',
   stretched: 'Off-center: it glanced off sideways. Stand right where the ball comes down.',
 };
+
+/** Close on the server until the hit, then back out to watch the ball fly. */
+function focusOnServer({ human }: TutorialWorld, { serveFocus }: Tutorial): Focus | null {
+  const { action } = human;
+  if (action.kind !== 'serve' || action.swing?.hasHit) return null;
+  serveFocus.set(human.position.x, TUTORIAL.zoom.serveHeight, human.position.z);
+  return { point: serveFocus, radius: TUTORIAL.zoom.serveRadius };
+}
 
 /** Red's server serves, then stands still like everyone else. */
 function redServes({ opponents }: TutorialWorld): readonly PlayerState[] {
@@ -227,7 +245,8 @@ function judgeSpike(world: TutorialWorld, tutorial: Tutorial): Verdict {
   if (approach.shortBy > shortBy) return 'You started too far away and jumped short of the ball. Start under the arrow.';
   if (approach.wait > approachSlack) return `You started the approach too early. ${when}`;
   if (approach.wait < -approachSlack) return `You started the approach too late. ${when}`;
-  if (swing === null) return 'No hit. Press [J] in the air when the ring around the ball turns green.';
+  const hitKey = tutorial.lesson.name === 'Tip' ? '[K]' : '[J]';
+  if (swing === null) return `No hit. Press ${hitKey} in the air when the ring around the ball turns green.`;
   if (swing === 'early') return 'Swung too early and missed. Wait for the ring around the ball to turn green.';
   if (swing === 'late') return 'Swung too late and missed. Press as the ring turns green.';
   if (swing === 'reach') return 'The ball was out of reach. Start under the arrow, when it turns green.';
@@ -304,13 +323,7 @@ export const LESSONS: readonly Lesson[] = [
       if (lastContact.verdict === 'early') return 'Early: it caught the tape. Hit a little later.';
       return 'Late: it went into the net. Hit a little sooner.';
     },
-    focus({ human }, { serveFocus }) {
-      // Close on the server until the hit, then back out to watch the ball fly.
-      const { action } = human;
-      if (action.kind !== 'serve' || action.swing?.hasHit) return null;
-      serveFocus.set(human.position.x, TUTORIAL.zoom.serveHeight, human.position.z);
-      return { point: serveFocus, radius: TUTORIAL.zoom.serveRadius };
-    },
+    focus: focusOnServer,
   },
   {
     // Every rally after the serve starts with getting into place.
@@ -528,11 +541,14 @@ export const LESSONS: readonly Lesson[] = [
       "Some balls come down too far away to reach standing. Then you dive.",
       'Run toward the ball and press [L]. The faster you run, the further you fly.',
     ],
-    text: 'Run to the yellow ring. When it says DIVE, press [L].',
+    text: 'Wait for the serve. When it says RUN, run to the yellow ring. When it says DIVE, press [L].',
     hidesLanding: true, // the yellow ring is the place to go; where it would land only confuses
     guide: 'target',
     cue: diveCue,
-    isFast: true,
+    // Everyone starts running at the same moment, the serve, so the ball is out of reach without a dive.
+    holdsPlayer: (world) => untilDiveHeight(world) === null && world.ball.landing === null,
+    speed: TUTORIAL.dive.speed,
+    repeats: TUTORIAL.dive.repeats,
     setup({ human, teammate, opponents, ball }, tutorial) {
       startServe(opponents[0], ball);
       // The serve comes down well to one side of the player, and the teammate is out of the way at the net.
@@ -554,10 +570,8 @@ export const LESSONS: readonly Lesson[] = [
         tutorial.target = null;
       }
       if (lastContact?.kind === 'receive') {
-        // Getting there in time counts too: the lesson is about reaching a far ball, and a press of [L] on the spot
-        // plays it standing. The coach still says what a dive would have added.
-        if (!lastContactWasDive) tutorial.note = 'You got there standing. A dive reaches even further.';
-        return 'done';
+        // The ball is set up to be out of reach standing, so this is rare: still, the lesson is the dive.
+        return lastContactWasDive ? 'done' : 'You got there standing this time. Now dive for it: press [L] when it says DIVE.';
       }
       if (world.ball.landing === null) return null;
       if (isRedMiss(world)) return 'Red missed that one. Here it comes again.';
@@ -601,6 +615,7 @@ export const LESSONS: readonly Lesson[] = [
     text: 'Win the point! Receive with [Space], attack with [J], block with [J] at the net.',
     outro: [
       "That's the whole game! Pick your role and play a match from the start screen. Good luck on the sand!",
+      'When you want more, the Tutorial menu now has bonus lessons: the float serve, the angled spike and the tip.',
     ],
     role: 'spiker',
     playsForReal: true,
@@ -622,7 +637,126 @@ export const LESSONS: readonly Lesson[] = [
       return `${point ? point.reason : 'The ball is down'}: red wins this one. Again!`;
     },
   },
+  {
+    name: 'Float serve',
+    isBonus: true,
+    intro: [
+      'A perfectly timed serve floats: it swerves sideways in the air, and the receiver has to guess where it goes.',
+      'The window is much smaller than for a clean serve. The ring turns green only for a perfect one.',
+    ],
+    text: 'Press [J] to toss. Press [J] again exactly when the ring turns green.',
+    guide: 'serveRing',
+    isFast: true,
+    wantsPerfectServe: true,
+    setup({ human, ball }) {
+      startServe(human, ball);
+    },
+    focus: focusOnServer,
+    judge({ human, ball }, { lastContact }) {
+      const { landing, lastTouch } = ball;
+      if (landing === null || lastTouch?.by !== human || lastTouch.kind !== 'serve') return null;
+      const isIn = landing.half !== human.half && landing.inBounds;
+      if (isIn && lastContact?.verdict === 'perfect') return 'done';
+      if (isIn) return 'Clean, but not perfect, so it flew straight. Hit right when the ring turns green.';
+      if (lastContact === null) return 'No hit. Press [J] again as the ball comes down.';
+      if (lastContact.verdict === 'early') return 'Early: it caught the tape. Hit a little later.';
+      if (lastContact.verdict === 'late') return 'Late: it went into the net. Hit a little sooner.';
+      return 'Out. Stand more toward the middle.';
+    },
+  },
+  {
+    name: 'Angled spike',
+    isBonus: true,
+    intro: [
+      "A blocker at the net guesses where you will hit. If you always hit straight, they will stop you.",
+      'Hold [A] or [D] while you hit, and the spike goes toward that sideline instead of straight ahead.',
+    ],
+    text: ({ wantedAim }) =>
+      `Hit it to the ${wantedAim < 0 ? 'left: hold [A]' : 'right: hold [D]'} while you press the second [J]. Start under the arrow.`,
+    role: 'spiker',
+    showsAttack: true,
+    pointer: approachPointer,
+    repeats: TUTORIAL.angled.aims.length,
+    speed: TUTORIAL.angled.speed,
+    between: ({ successes }) => `Next: to the ${TUTORIAL.angled.aims[successes] < 0 ? 'left' : 'right'}.`,
+    setup(world, tutorial) {
+      const { aims } = TUTORIAL.angled;
+      tutorial.wantedAim = aims[Math.min(tutorial.successes, aims.length - 1)];
+      setUpSpike(world);
+      standRedBlocker(world);
+    },
+    feed: ({ human, ball }) => passToSetter(human, ball),
+    cpus: ({ teammate }) => [teammate],
+    cue: aimCue,
+    judge(world, tutorial) {
+      const verdict = judgeSpike(world, tutorial);
+      if (verdict !== 'done' || tutorial.lastAim === tutorial.wantedAim) return verdict;
+      const key = tutorial.wantedAim < 0 ? '[A]' : '[D]';
+      return `That went ${tutorial.lastAim === 0 ? 'straight' : 'the other way'}. Hold ${key} as you hit.`;
+    },
+  },
+  {
+    name: 'Tip',
+    isBonus: true,
+    intro: [
+      "This time red's blocker jumps with you, hands up right where a straight spike goes. A hard hit runs straight into them.",
+      "The answer is a tip: the same approach and jump, but in the air press [K] instead of the second [J]. The fingers push the ball softly over the hands, and it drops short.",
+      "First spike hard and see what the block does. Then tip over it.",
+    ],
+    text: ({ successes }) =>
+      successes === 0
+        ? 'Spike it hard: [J] to start, [J] in the air when the ring turns green. Watch the block.'
+        : 'Now tip it: [J] to start, then [K] in the air when the ring turns green.',
+    role: 'spiker',
+    showsAttack: true,
+    pointer: approachPointer,
+    speed: TUTORIAL.angled.speed,
+    repeats: 2,
+    redBlocks: true,
+    between: () => 'That is what a block does to a hard spike. Next: tip over it with [K].',
+    praise: ({ successes, lastContact }) => (successes === 1 && lastContact?.kind === 'spike' ? 'Stuffed!' : null),
+    setup(world) {
+      setUpSpike(world);
+      standRedBlocker(world);
+    },
+    feed: ({ human, ball }) => passToSetter(human, ball),
+    // The blocker plays until the hit, then stands, so it never chases the tip.
+    cpus: ({ teammate, opponents, ball }) => (ball.lastTouch?.kind === 'spike' || ball.lastTouch?.kind === 'block' ? [teammate] : [teammate, opponents[1]]),
+    judge(world, tutorial) {
+      const { ball } = world;
+      const isBlocked = ball.lastTouch?.kind === 'block';
+      if (tutorial.successes === 0) {
+        // The example: a hard spike, which the block stops.
+        if (ball.landing === null) return null;
+        if (isBlocked && tutorial.lastContact?.kind === 'spike') return 'done';
+        if (tutorial.lastContact?.kind === 'tip') return 'That was already a tip! First spike hard with [J], to see the block.';
+        if (tutorial.lastContact?.kind === 'spike' && !isBlocked) return 'That one got past the hands, but most do not. Spike again and watch the block.';
+      }
+      const verdict = judgeSpike(world, tutorial);
+      if (isBlocked && ball.landing !== null) {
+        return tutorial.lastContact?.kind === 'tip'
+          ? 'The tip hit the hands. Press [K] right when the ring turns green.'
+          : 'Blocked! A hard hit goes into the hands. Press [K] in the air to tip over them.';
+      }
+      if (verdict !== 'done' || tutorial.lastContact?.kind === 'tip') return verdict;
+      return 'That was a hard hit. In the air, press [K] instead of [J] for the tip.';
+    },
+  },
 ];
+
+/** Red's blocker waits at the net in front of the middle set, to show what the angle and the tip go around. */
+function standRedBlocker({ opponents }: TutorialWorld): void {
+  const blocker = opponents[1];
+  placePlayer(blocker, SET.target.x.middle, sideSign(blocker.half) * TUTORIAL.blockStart);
+}
+
+/** In the air: which way to hold, until it is held. */
+function aimCue({ human }: TutorialWorld, { wantedAim }: Tutorial): TimingCue | null {
+  const { action } = human;
+  if (action.kind !== 'spike' || secondsSinceTakeoff(action) < 0 || action.swing?.hasHit) return null;
+  if (aimOf(human) === wantedAim) return { text: wantedAim < 0 ? 'Left ✓' : 'Right ✓', isGo: true };
+  return { text: wantedAim < 0 ? 'Hold [A]' : 'Hold [D]', isGo: false };
+}
 
 /** The setter's second touch goes off toward the back, so the player has to play the third over the net. */
 function badSecondTouch({ human, teammate, ball }: TutorialWorld): void {
@@ -689,14 +823,15 @@ function untilDiveHeight({ human, ball }: TutorialWorld): number | null {
 }
 
 /**
- * Wait while the ball is still high, go while a dive started now reaches it. The window was found by trying
- * presses at each moment in a headless run of this lesson; it starts a little early to allow for reaction time.
+ * Run while the ball is still high, dive while a dive started now reaches it. The window was found by trying
+ * presses at each moment in a headless run of this lesson.
  */
 function diveCue(world: TutorialWorld): TimingCue | null {
   const time = untilDiveHeight(world);
-  if (time === null || world.human.action.kind !== 'free') return null;
+  if (time === null) return world.ball.landing === null ? { text: 'Wait', isGo: false } : null; // held until the serve
+  if (world.human.action.kind !== 'free') return null;
   const { from, to } = TUTORIAL.diveGo;
-  if (time > from) return { text: 'Wait', isGo: false };
+  if (time > from) return { text: 'Run!', isGo: false };
   return time >= to ? { text: 'Dive!', isGo: true } : null;
 }
 
@@ -747,6 +882,9 @@ export class Tutorial {
   /** The shot red's spiker always plays, or null for its own choice. */
   redShot: { isTip: boolean; aim: -1 | 0 | 1 } | null = null;
   private isFed = false;
+  /** The aim the angled-spike lesson asks for, and the aim of the player's last spike. */
+  wantedAim: Aim = -1;
+  lastAim: Aim = 0;
   /** The tempo and position blue's CPU setter always sets. */
   blueTempo: SetTempo = 'slow';
   bluePosition: SetPosition = 'middle';
@@ -861,6 +999,12 @@ export class Tutorial {
     return this.lesson.pointer?.(this.world, this) ?? null;
   }
 
+  /** The lesson keeps the player still for now. */
+  get holdsPlayer(): boolean {
+    if (this.isFinished || this.pages !== null || this.message !== null || this.isReading) return false;
+    return this.lesson.holdsPlayer?.(this.world) ?? false;
+  }
+
   /** What the camera zooms in on, or null. */
   get focus(): Focus | null {
     if (this.isFinished || this.pages !== null) return null;
@@ -901,6 +1045,7 @@ export class Tutorial {
     if (player !== this.world.human) return;
     this.lastContact = contact;
     this.lastContactWasDive = player.action.kind === 'dive';
+    if (contact.kind === 'spike' || contact.kind === 'tip') this.lastAim = aimOf(player);
   }
 
   update(deltaSeconds: number): void {
@@ -938,7 +1083,8 @@ export class Tutorial {
     }
     const speedBefore = this.speed;
     this.successes += 1;
-    const praise = (this.lastContact?.verdict === 'perfect' ? 'Perfect!' : 'Good!') + (this.note ? ` ${this.note}` : '');
+    const word = this.lesson.praise?.(this) ?? (this.lastContact?.verdict === 'perfect' ? 'Perfect!' : 'Good!');
+    const praise = word + (this.note ? ` ${this.note}` : '');
     if (this.successes < this.goal && this.lesson.next) {
       this.lesson.next(this.world, this);
       this.guideAge = 0;
@@ -997,7 +1143,8 @@ export class Tutorial {
   }
 
   private nextLesson(): void {
-    if (this.onlyOne || this.lessonIndex + 1 >= LESSONS.length) {
+    const next = LESSONS[this.lessonIndex + 1];
+    if (this.onlyOne || next === undefined || (next.isBonus && !this.lesson.isBonus)) {
       this.isFinished = true;
       this.stop();
       return;
@@ -1052,6 +1199,7 @@ export class Tutorial {
     this.bluePosition = 'middle';
     this.approach = null;
     this.swing = null;
+    this.lastAim = 0;
     this.isFed = false;
     this.guideAge = 0;
     this.target = null;
