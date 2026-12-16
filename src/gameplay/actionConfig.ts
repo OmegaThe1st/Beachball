@@ -180,7 +180,7 @@ export const SPIKE = {
   // Angled shots land here: this far from the middle of the court, and a little shorter, which makes the angle
   // sharp enough to pass a blocker who lined up with the ball, but leaves a defender time to get there.
   angled: { x: 3, depth: 5.2 },
-  shotSeconds: { best: 0.45, worst: 0.8 }, // flight time of a straight shot. 0.45 is about 16 m/s: just enough time to react and step
+  shotSeconds: { best: 0.52, worst: 0.85 }, // flight time of a straight shot. 0.52 is about 14 m/s: time to react and step
   netClearance: 0.08,  // a low contact is hit slower, so it still clears the tape by this much
   earlyOvershoot: 2.4, // the worst early press floats this much deeper, which is out
   lateDrop: 5,         // the worst late press sends the ball down this much faster (m/s), into the net
