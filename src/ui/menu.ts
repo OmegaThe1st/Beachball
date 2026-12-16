@@ -72,6 +72,7 @@ const CSS = `
 .menu-sound { display:flex; align-items:center; gap:14px; margin-top:4px; }
 .menu-sound button { flex:none; width:104px; padding:9px 0; font-size:13px; }
 .menu-sound input { flex:1; min-width:0; accent-color:#ffe066; }
+.menu-sound button.menu-icon { width:40px; padding:9px 0; display:flex; align-items:center; justify-content:center; }
 `;
 
 /**
@@ -124,7 +125,8 @@ export class Menu {
       difficulties,
       play,
       this.tutorialButton,
-      button('Practice', () => this.start('practice'), 'With all the testing tools'),
+      // Practice is the debug tools' mode, so it only exists on the dev server.
+      ...(import.meta.env.DEV ? [button('Practice', () => this.start('practice'), 'With all the testing tools')] : []),
     );
     // Single lessons only show once the whole tutorial has been run.
     const startHere = button('▶  Start here', () => this.startLesson({ index: 0, onlyOne: false }));
@@ -203,6 +205,11 @@ export class Menu {
     this.resultText.textContent = text;
     this.resultDetails.replaceChildren(details);
     this.open(this.result);
+  }
+
+  /** Opens the pause screen, unless a menu screen is already open. */
+  pauseGame(): void {
+    if (!this.isOpen) this.open(this.pause);
   }
 
   get isPaused(): boolean {

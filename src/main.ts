@@ -1,3 +1,4 @@
+import type { Camera } from 'three';
 import { createScene } from './core/scene';
 import { GameCamera } from './core/gameCamera';
 import { GameClock } from './core/gameClock';
@@ -38,12 +39,8 @@ import { TimingLabel } from './ui/timingLabel';
 import { createSoundControl } from './ui/soundControl';
 import { createBallState } from './physics/ballState';
 import { stepBall } from './physics/ballPhysics';
-import { setDebugActive } from './debug/debugMode';
-import { installBallDebug } from './debug/ballDebug';
-import { installPlayerDebug } from './debug/playerDebug';
-import { installSpikeDebug } from './debug/spikeDebug';
-import { installViewDebug } from './debug/viewDebug';
-import { installHabitsDebug } from './debug/habitsDebug';
+import type { DebugTools } from './debug/installDebug';
+import { createFullscreenButton } from './ui/fullscreenButton';
 import { BALL_RADIUS, COLORS } from './world/constants';
 
 const container = document.getElementById('app');
@@ -137,11 +134,18 @@ const habits = new Habits(human);
 opponentController.habits = habits;
 opponentSetterController.habits = habits;
 
-installBallDebug(ballState, clock, opponent, opponentController); // temporary test controls
-installPlayerDebug(human, clock, ballState); // temporary readout
-installSpikeDebug(human, [cpuController, opponentSetterController], ballState); // temporary choice of practice sets
-const viewDebug = installViewDebug(gameCamera.camera); // temporary camera comparison
-installHabitsDebug(habits); // temporary readout
+// The debug tools are only loaded on the dev server, so they are not in the public build.
+let debug: DebugTools | null = null;
+if (import.meta.env.DEV) {
+  void import('./debug/installDebug').then(({ installDebug }) => {
+    debug = installDebug({
+      ball: ballState, clock, human, opponent, opponentController,
+      setters: [cpuController, opponentSetterController], habits, camera: gameCamera.camera,
+    });
+    debug.view.resize(container.clientWidth / container.clientHeight);
+  });
+}
+const activeCamera = (): Camera => debug?.view.activeCamera() ?? gameCamera.camera;
 
 // The start, pause and result screens. The mode is null on the start screen, where everyone just stands ready.
 let mode: GameMode | null = null;
@@ -163,11 +167,28 @@ const menu = new Menu({
   },
   quit: () => switchMode(null),
   skipLesson: () => tutorial.skip(),
-}, createSoundControl(sounds));
+}, settingsRow());
+
+/** Sound, and full screen where the browser allows it. Shown at the bottom of every menu screen. */
+function settingsRow(): HTMLElement {
+  const row = createSoundControl(sounds);
+  const fullscreen = createFullscreenButton();
+  if (fullscreen) row.append(fullscreen);
+  return row;
+}
+
+// Leaving the tab or the window pauses a game in progress, so nothing happens while nobody is looking.
+const pauseIfPlaying = (): void => {
+  if (mode !== null) menu.pauseGame();
+};
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pauseIfPlaying();
+});
+window.addEventListener('blur', pauseIfPlaying);
 
 function switchMode(newMode: GameMode | null): void {
   // First, so that switching the practice tools off cannot undo the tutorial's settings below.
-  setDebugActive(newMode === 'practice');
+  debug?.setActive(newMode === 'practice');
   if (mode === 'tutorial') {
     tutorial.stop();
     opponentController.serveX = null;
@@ -200,7 +221,7 @@ window.addEventListener('resize', () => {
   const height = container.clientHeight;
   renderer.setSize(width, height);
   gameCamera.resize(width / height);
-  viewDebug.resize(width / height);
+  debug?.view.resize(width / height);
 });
 
 // Loop
@@ -299,7 +320,7 @@ startGameLoop(
     const showsAttack = mode !== 'tutorial' || tutorial.showsAttack;
     attackGuide.showAttack = showsAttack;
     attackGuide.showPerfectServe = mode === 'tutorial' && tutorial.lesson.wantsPerfectServe === true;
-    attackGuide.update(human, ballState, viewDebug.activeCamera(), deltaSeconds);
+    attackGuide.update(human, ballState, activeCamera(), deltaSeconds);
     const cue = mode === 'tutorial' ? tutorial.cue : null;
     timingLabel.update(cue, human, gameCamera.camera);
     contactEffects.update(gameCamera.camera, deltaSeconds);
@@ -320,5 +341,5 @@ startGameLoop(
     for (const { state } of players) state.commands.endFrame(deltaSeconds);
     input.endFrame(); // clear "just pressed / just released" for the next frame
   },
-  () => renderer.render(scene, viewDebug.activeCamera()),
+  () => renderer.render(scene, activeCamera()),
 );

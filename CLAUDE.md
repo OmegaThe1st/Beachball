@@ -11,7 +11,9 @@ Milestone 3 (the gameplay mechanics, restarted from the Milestone 2 baseline) is
 - `npm run dev`: Vite dev server
 - `npm run build`: type-check (`tsc`, no emit), then bundle to `dist/`
 - `npx tsc`: type-check only. `noUnusedLocals` and `noUnusedParameters` are on, so unused code fails the build
-- `npm run preview`: serve the built bundle
+- `npm run preview`: serve the built bundle, as players get it (no debug tools, no Practice)
+
+A push to `main` builds and publishes the game (`.github/workflows/pages.yml`). The build uses relative paths (`base: './'` in `vite.config.ts`), so it works at any address.
 
 There is no test runner or linter. Behavior is checked by playing with the debug tools below.
 
@@ -27,7 +29,7 @@ There is no test runner or linter. Behavior is checked by playing with the debug
 
 ## Architecture
 
-`main.ts` wires everything and owns the frame order, which matters: `clock.tick` → `Match.update` (match only) → `HumanController.update` and `CpuController.update` (write commands) → `updatePlayerActions` (may launch the ball) → `updatePlayerMovement` → `updatePlayerFacing` → `separateTeammates` → `stepBall` → visuals → `gameCamera.update` → `commands.endFrame` → `input.endFrame`. `justPressed`/`justReleased` are only valid until `input.endFrame()`.
+`boot.ts` is the entry: it checks for WebGL and a keyboard, shows the loading screen from `index.html` and then loads `main.ts`. Leaving the tab or the window pauses a game in progress. `main.ts` wires everything and owns the frame order, which matters: `clock.tick` → `Match.update` (match only) → `HumanController.update` and `CpuController.update` (write commands) → `updatePlayerActions` (may launch the ball) → `updatePlayerMovement` → `updatePlayerFacing` → `separateTeammates` → `stepBall` → visuals → `gameCamera.update` → `commands.endFrame` → `input.endFrame`. `justPressed`/`justReleased` are only valid until `input.endFrame()`.
 
 **One clock.** Every system uses the game seconds from `GameClock.tick`, so slow motion affects players, ball and timing alike. Don't use real time in gameplay.
 
@@ -102,6 +104,6 @@ There is no test runner or linter. Behavior is checked by playing with the debug
 
 ## Debug tools
 
-`src/debug/` is temporary and meant to be deletable: remove the files and their lines in `main.ts`. Don't make gameplay code depend on it. The tools only work in practice mode. `debugMode.ts` is their switch: listen for keys with `onDebugKey`, make panels with `createDebugPanel`, and undo lasting changes in `onDebugOff`. Debug keys are separate from `KeyboardInput`, so check both places for key conflicts.
+`src/debug/` is temporary and meant to be deletable: remove the files and their lines in `main.ts`. They are only on the dev server: `main.ts` loads `debug/installDebug.ts` behind `import.meta.env.DEV`, so the public build has neither the tools nor the Practice button. Don't make gameplay code depend on it. The tools only work in practice mode. `debugMode.ts` is their switch: listen for keys with `onDebugKey`, make panels with `createDebugPanel`, and undo lasting changes in `onDebugOff`. Debug keys are separate from `KeyboardInput`, so check both places for key conflicts.
 
 `V` is a good teammate pass to the setter and `B` an off-target one. `G` is a good pass to the red setter, so the red team attacks (block practice). Keys 1-6 fire ball presets, 7-9 make the red player serve to the left, middle or right, `0` makes it serve from a random spot, `U` makes all its serves float, `R` resets the ball, and `T` toggles slow motion for the whole game. `F` gives the human the ball to serve. `P` switches the human's role (the teammate takes the other one). The bottom-left panel shows the learned habits. `N` and `M` fix the position and tempo the CPU setters of both teams use ("any" = its own choice), and a panel compares the top of the jump with the ball's arrival and describes the last swing. `C` switches between the match camera and the old one, and `H` hides the panels. The right-hand panel shows waiting presses and describes the last block. From the browser console: `ballDebug.launch({ velocity: [x,y,z], spin: [x,y,z], from: [x,y,z] })`.

@@ -4,14 +4,31 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Beachball</title>
+    <meta name="description" content="Beachball: a free 2v2 beach volleyball game in the browser. Serve, pass, set, spike and block with a CPU teammate, and learn it all in the tutorial." />
+    <meta name="theme-color" content="#87ceeb" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <!-- How a shared link looks. Link previews need a full address for the picture. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Beachball" />
+    <meta property="og:description" content="A free 2v2 beach volleyball game in the browser." />
+    <meta property="og:image" content="https://omegathe1st.github.io/Beachball/preview.png" />
+    <meta name="twitter:card" content="summary_large_image" />
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #87ceeb; }
       #app { width: 100vw; height: 100vh; }
       canvas { display: block; }
+      #loading { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center;
+        justify-content: center; gap: 4px; padding: 24px; text-align: center; color: #fff;
+        background: linear-gradient(#87ceeb, #f3dfae); font: 600 16px/1.4 system-ui, sans-serif; }
+      #loading h1 { margin: 0; font-size: 44px; letter-spacing: 0.5px; text-shadow: 0 2px 8px rgba(16, 24, 40, 0.25); }
+      #loading p { margin: 0; max-width: 420px; color: rgba(16, 24, 40, 0.75); }
+      #loading button { margin-top: 14px; font: inherit; color: #fff; background: rgba(16, 24, 40, 0.8); border: 0;
+        border-radius: 12px; padding: 11px 20px; cursor: pointer; }
     </style>
   </head>
   <body>
+    <div id="loading"><h1>Beachball</h1><p>Loading…</p></div>
     <div id="app"></div>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="./src/boot.ts"></script>
   </body>
 </html>
