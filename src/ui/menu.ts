@@ -2,13 +2,15 @@ import { DIFFICULTIES, Difficulty } from '../gameplay/actionConfig';
 import { PlayerRole } from '../gameplay/playerState';
 import { COACH_NAME, LESSONS, type TutorialRun } from '../gameplay/tutorial';
 import { LoadingInfo } from './loadingScreen';
+import { LobbyView, ONLINE_CSS, OnlinePanel } from './onlinePanel';
+import type { OnlineMode } from '../net/online';
 import { COACH_SVG } from './tutorialPanel';
 
 /**
  * match: just the game. practice: the same game with the debug tools, no score and no automatic next serve.
- * tutorial: lessons that feed the balls and say what to do.
+ * tutorial: lessons that feed the balls and say what to do. online: a match against people over the internet.
  */
-export type GameMode = 'match' | 'practice' | 'tutorial';
+export type GameMode = 'match' | 'practice' | 'tutorial' | 'online';
 
 /** Where the tutorial begins, and which lessons follow. */
 export interface LessonChoice {
@@ -25,6 +27,11 @@ interface MenuActions {
    * (the character's send-off and the loading screen) is ready for it.
    */
   leaveTitle(info: LoadingInfo, go: () => void): void;
+  /** Online: open a party, join one by its code, leave it, or (the host) start the match. */
+  hostParty(mode: OnlineMode): void;
+  joinParty(mode: OnlineMode, code: string): void;
+  leaveParty(): void;
+  startParty(): void;
   /** The role picked on the start screen, before Play. */
   previewRole(role: PlayerRole): void;
 }
@@ -139,6 +146,13 @@ export class Menu {
   private role: PlayerRole = 'setter';
   private difficulty: Difficulty = 'medium';
   private mode: GameMode = 'match';
+  /** What the Mode cards say: against the CPU, or online. */
+  private playMode: 'cpu' | OnlineMode = 'cpu';
+  private readonly onlinePanel: OnlinePanel;
+  /** Online, and someone else hosts: only the host can start a rematch. */
+  isOnlineGuest = false;
+  private readonly againButton: HTMLButtonElement;
+  private readonly restartButton: HTMLButtonElement;
   /** Play was pressed on the start screen and the game is on its way: further presses do nothing. */
   private isLeaving = false;
 
@@ -148,15 +162,34 @@ export class Menu {
     private readonly soundControl: HTMLElement,
   ) {
     const style = document.createElement('style');
-    style.textContent = CSS;
+    style.textContent = CSS + ONLINE_CSS;
     document.head.appendChild(style);
 
     // The Play tab: the mode (online comes later), the role, the opponents, then the big button.
+    // The online modes swap the opponents and Play for the party: host one, or join one by its code.
+    const cpuPart = document.createElement('div');
+    this.onlinePanel = new OnlinePanel({
+      host: () => this.actions.hostParty(this.playMode as OnlineMode),
+      join: (code) => this.actions.joinParty(this.playMode as OnlineMode, code),
+      leave: () => {
+        this.actions.leaveParty();
+        this.showLobby(null);
+      },
+      start: () => this.actions.startParty(),
+    });
     const modes = cards('Mode', [
-      { value: 'cpu', title: 'vs CPU', note: 'You + CPU teammate' },
-      { value: '1v1', title: '1v1', note: 'Online', isSoon: true },
-      { value: '2v2', title: '2v2', note: 'Online', isSoon: true },
-    ], 'cpu', () => {});
+      { value: 'cpu' as const, title: 'vs CPU', note: 'You + CPU teammate' },
+      { value: '1v1' as const, title: '1v1', note: 'Online, CPU teammates' },
+      { value: '2v2' as const, title: '2v2', note: 'Online, 4 players' },
+    ], this.playMode, (playMode) => {
+      if (playMode !== this.playMode && this.playMode !== 'cpu') {
+        this.actions.leaveParty();
+        this.showLobby(null);
+      }
+      this.playMode = playMode;
+      cpuPart.hidden = playMode !== 'cpu';
+      this.onlinePanel.element.hidden = playMode === 'cpu';
+    });
     const roles = cards('Your role', [
       { value: 'setter' as const, title: 'Setter', note: 'Sets up the attack' },
       { value: 'spiker' as const, title: 'Spiker', note: 'Jumps and hits' },
@@ -171,17 +204,19 @@ export class Menu {
     })), this.difficulty, (difficulty) => (this.difficulty = difficulty));
     const play = button('Play vs CPU', () => this.start('match'), 'One set, first to 11');
     play.className = 'primary menu-big';
-    const friends = button('Play with friends', () => {}, 'Coming soon');
+    const friends = button('Play with friends', () => modes.querySelector<HTMLButtonElement>('button:nth-of-type(2)')?.click(), 'Online, 1v1 or 2v2');
     friends.className = 'menu-big';
-    friends.disabled = true;
     const actionRow = div('menu-actions', play, friends);
-    const playPane = div('menu-pane', modes, roles, difficulties, actionRow);
+    cpuPart.className = 'menu-pane';
+    cpuPart.append(difficulties, actionRow);
     // Practice is the debug tools' mode, so it only exists on the dev server.
     if (import.meta.env.DEV) {
       const practice = button('Practice', () => this.start('practice'), 'With all the testing tools');
       practice.className = 'menu-plain';
-      playPane.append(practice);
+      cpuPart.append(practice);
     }
+    this.onlinePanel.element.hidden = true;
+    const playPane = div('menu-pane', modes, roles, cpuPart, this.onlinePanel.element);
 
     // The Learn tab: the coach, the two runs, then the single lessons once a run is done.
     const coach = div('menu-coach');
@@ -251,15 +286,17 @@ export class Menu {
 
     const resume = button('Resume', () => this.close());
     resume.className = 'primary';
+    this.restartButton = button('Restart', () => this.start(this.mode));
     this.pause = card(
       'Paused',
       resume,
-      button('Restart', () => this.start(this.mode)),
+      this.restartButton,
       this.skipButton,
       button('Main menu', () => this.quit()),
     );
     const again = button('Play again', () => this.start(this.mode));
     again.className = 'primary';
+    this.againButton = again;
     this.result = card('', this.resultDetails, again, button('Main menu', () => this.quit()));
     this.resultText = this.result.firstElementChild as HTMLElement;
 
@@ -279,6 +316,26 @@ export class Menu {
       },
       { capture: true },
     );
+  }
+
+  /** The online lobby, or null for the buttons to host or join one. */
+  showLobby(view: LobbyView | null): void {
+    this.onlinePanel.show(view);
+  }
+
+  /** A line under the online buttons: what is happening, or what went wrong. */
+  showOnlineStatus(text: string, isError = false): void {
+    this.onlinePanel.showStatus(text, isError);
+  }
+
+  /** The host started the online match: off to the game, the same way as Play. */
+  startOnline(): void {
+    this.start('online');
+  }
+
+  /** Closes the result screen, when the host of an online game starts a rematch. */
+  closeResult(): void {
+    if (this.isOpen && this.result.isConnected) this.close();
   }
 
   /** The end of a match. `text` says who won, `details` is shown below it. */
@@ -364,6 +421,7 @@ export class Menu {
     const role = capitalized(this.role);
     if (mode === 'match') return { mode: 'vs CPU', detail: `${role} · ${capitalized(this.difficulty)} opponents` };
     if (mode === 'practice') return { mode: 'Practice', detail: role };
+    if (mode === 'online') return { mode: `${this.playMode} Online`, detail: role };
     const { index, run } = this.lesson;
     const name = run === 'quick' ? 'Quick start' : run === 'full' ? 'Full course' : LESSONS[index].name;
     return { mode: name, detail: `Tutorial with ${COACH_NAME}` };
@@ -376,6 +434,9 @@ export class Menu {
 
   private open(screen: HTMLElement): void {
     this.skipButton.hidden = this.mode !== 'tutorial';
+    // Online the game goes on behind the pause screen, so there is no restarting it from there.
+    this.restartButton.hidden = this.mode === 'online';
+    this.againButton.hidden = this.mode === 'online' && this.isOnlineGuest;
     const previous = this.isOpen ? this.element.firstElementChild : null;
     const from = previous?.getBoundingClientRect() ?? null;
     // There is only one sound row, so it moves along: to the Settings tab, or to the bottom of a card.

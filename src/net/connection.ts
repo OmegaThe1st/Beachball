@@ -1,0 +1,155 @@
+import Peer, { DataConnection } from 'peerjs';
+
+/**
+ * Direct browser-to-browser links (WebRTC through PeerJS). PeerJS's free public server only introduces the two
+ * browsers; the game itself then goes straight between them. A party code is the host's address on that server.
+ */
+
+/** Keeps our codes apart from other apps on the same public server, and old versions of the game from new ones. */
+const PREFIX = 'beachball-v1-';
+// No 0/O or 1/I, which are easy to mix up when a code is read out.
+const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const CODE_LENGTH = 5;
+const PING_MS = 1000;
+/** Without any message for this long, the other side is gone. */
+const SILENT_MS = 8000;
+
+export function makePartyCode(): string {
+  let code = '';
+  for (let index = 0; index < CODE_LENGTH; index += 1) code += CODE_LETTERS[Math.floor(Math.random() * CODE_LETTERS.length)];
+  return code;
+}
+
+/** Tidies what a person typed: upper case, only the letters a code can have. */
+export function cleanPartyCode(text: string): string {
+  return text.toUpperCase().split('').filter((letter) => CODE_LETTERS.includes(letter)).join('').slice(0, CODE_LENGTH);
+}
+
+export const isPartyCode = (code: string): boolean => code.length === CODE_LENGTH;
+
+/** Errors in words a player understands. */
+function describe(error: unknown): string {
+  const type = (error as { type?: string } | null)?.type;
+  if (type === 'peer-unavailable') return 'No party with that code. Check the code and try again.';
+  if (type === 'unavailable-id') return 'That code is taken. Try hosting again.';
+  if (type === 'network' || type === 'server-error' || type === 'socket-error' || type === 'socket-closed') {
+    return 'Cannot reach the connection server. Check your internet connection.';
+  }
+  if (type === 'browser-incompatible') return 'This browser cannot play online.';
+  return 'The connection failed. Try again.';
+}
+
+/**
+ * One link to another browser. Messages are JSON and arrive in order. It measures the round trip with a ping
+ * every second, and closes itself when the other side goes quiet.
+ */
+export class Link {
+  /** Seconds for a message to go there and back, measured by the pings. */
+  roundTrip = 0.1;
+  onMessage: (message: unknown) => void = () => {};
+  onClose: () => void = () => {};
+  private lastHeard = performance.now();
+  private readonly timer: number;
+  private isClosed = false;
+
+  constructor(private readonly connection: DataConnection) {
+    connection.on('data', (data) => {
+      this.lastHeard = performance.now();
+      const message = data as { t?: string; at?: number };
+      if (message.t === '_ping') this.sendRaw({ t: '_pong', at: message.at });
+      else if (message.t === '_pong' && message.at !== undefined) {
+        const measured = (performance.now() - message.at) / 1000;
+        this.roundTrip += (measured - this.roundTrip) * 0.3; // smoothed, so one slow ping does not jerk it
+      } else this.onMessage(data);
+    });
+    connection.on('close', () => this.close());
+    connection.on('error', () => this.close());
+    this.timer = window.setInterval(() => {
+      if (performance.now() - this.lastHeard > SILENT_MS) this.close();
+      else this.sendRaw({ t: '_ping', at: performance.now() });
+    }, PING_MS);
+  }
+
+  send(message: object): void {
+    this.sendRaw(message);
+  }
+
+  close(): void {
+    if (this.isClosed) return;
+    this.isClosed = true;
+    window.clearInterval(this.timer);
+    this.connection.close();
+    this.onClose();
+  }
+
+  private sendRaw(message: object): void {
+    if (!this.isClosed && this.connection.open) void this.connection.send(message);
+  }
+}
+
+/** The host's end: has a party code and takes up to `maxGuests` links. */
+export class HostPeer {
+  onGuest: (link: Link) => void = () => {};
+  onError: (message: string) => void = () => {};
+  private readonly peer: Peer;
+
+  /** Resolves with the party code once the public server has it. */
+  readonly ready: Promise<string>;
+
+  constructor(private readonly maxGuests: () => number) {
+    const code = makePartyCode();
+    this.peer = new Peer(PREFIX + code, { debug: 0 });
+    let isOpen = false;
+    this.ready = new Promise((resolve, reject) => {
+      this.peer.on('open', () => {
+        isOpen = true;
+        resolve(code);
+      });
+      // Once open, the server is only needed for new guests: losing it does not end a game whose links still work.
+      this.peer.on('error', (error) => {
+        if (isOpen) return;
+        const message = describe(error);
+        reject(new Error(message));
+        this.onError(message);
+      });
+    });
+    this.peer.on('connection', (connection) => {
+      connection.on('open', () => {
+        const link = new Link(connection);
+        if (this.maxGuests() <= 0) {
+          link.send({ t: 'full' });
+          window.setTimeout(() => link.close(), 300);
+          return;
+        }
+        this.onGuest(link);
+      });
+    });
+  }
+
+  close(): void {
+    this.peer.destroy();
+  }
+}
+
+/** A guest's end: one link to the host of a party code. */
+export class GuestPeer {
+  private readonly peer = new Peer({ debug: 0 });
+
+  /** Resolves with the link once it is open. */
+  readonly link: Promise<Link>;
+
+  constructor(code: string) {
+    this.link = new Promise((resolve, reject) => {
+      this.peer.on('error', (error) => reject(new Error(describe(error))));
+      this.peer.on('open', () => {
+        const connection = this.peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
+        connection.on('open', () => resolve(new Link(connection)));
+        connection.on('error', (error) => reject(new Error(describe(error))));
+      });
+    });
+  }
+
+  close(): void {
+    this.peer.destroy();
+  }
+}

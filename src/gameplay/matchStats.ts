@@ -31,6 +31,19 @@ export class MatchStats {
     return total;
   }
 
+  /** The counts of each player, in this order, to send to another machine. */
+  export(players: readonly object[]): { longestRally: number; players: PlayerStats[] } {
+    return { longestRally: this.longestRally, players: players.map((player) => ({ ...this.of(player) })) };
+  }
+
+  /** Counts received from another machine, for these players in the same order. */
+  static from(data: { longestRally: number; players: PlayerStats[] }, players: readonly object[]): MatchStats {
+    const stats = new MatchStats();
+    stats.longestRally = data.longestRally;
+    players.forEach((player, index) => stats.byPlayer.set(player, { ...data.players[index] }));
+    return stats;
+  }
+
   recordRally(touches: readonly BallTouch[], winner: CourtHalf): void {
     this.longestRally = Math.max(this.longestRally, touches.length);
     touches.forEach((touch, index) => {

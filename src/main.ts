@@ -5,6 +5,9 @@ import { ShowcaseCamera } from './core/showcaseCamera';
 import { MenuShowcase } from './gameplay/menuShowcase';
 import { ShowcaseDrag } from './ui/showcaseDrag';
 import { LoadingScreen } from './ui/loadingScreen';
+import { OnlineGuest, OnlineHost, OnlineSession } from './net/online';
+import { GuestGame, HostGame } from './net/onlineGame';
+import type { LobbyView } from './ui/onlinePanel';
 import { GameClock } from './core/gameClock';
 import { startGameLoop } from './core/gameLoop';
 import { createCourt } from './world/court';
@@ -19,7 +22,7 @@ import { Habits } from './gameplay/habits';
 import { Match } from './gameplay/match';
 import { Tutorial } from './gameplay/tutorial';
 import { updatePlayerActions } from './gameplay/playerActions';
-import { ContactEvent, PlayerState, createPlayerState, setRole } from './gameplay/playerState';
+import { ContactEvent, PlayerRole, PlayerState, createPlayerState, setRole } from './gameplay/playerState';
 import { aimOf } from './gameplay/spike';
 import { updatePlayerMovement } from './systems/playerMovement';
 import { updatePlayerFacing } from './systems/playerFacing';
@@ -166,16 +169,89 @@ const tutorialControllers = new Map([
 const tutorial = new Tutorial({ human, teammate, opponents: [opponent, opponentSetter], ball: ballState }, clock);
 const keyHints = new KeyHints(human, humanController);
 
+// Online: the party, and the part of the game this machine plays in it (the host's or a guest's), once it began.
+let session: OnlineSession | null = null;
+let hostGame: HostGame | null = null;
+let guestGame: GuestGame | null = null;
+/** What the host said when it started: which of its players this guest plays, and everyone's role. */
+let guestStart: { you: number; roles: PlayerRole[] } | null = null;
+let pickedRole: PlayerRole = 'setter';
+
+function lobbyView(): LobbyView | null {
+  if (session === null) return null;
+  if (session.isHost) {
+    const { mode: onlineMode, code, isFull } = session;
+    return { mode: onlineMode, code, seats: session.seats(0), isHost: true, canStart: isFull && code !== null };
+  }
+  if (!session.isConnected || session.mode === null) return null;
+  return { mode: session.mode, code: session.code, seats: session.seats, isHost: false, canStart: false };
+}
+
+function closeSession(): void {
+  session?.close();
+  session = null;
+  hostGame = guestGame = null;
+  guestStart = null;
+  menu.isOnlineGuest = false;
+}
+
+/** The party ended: back to the start screen, with the reason. */
+function leaveOnline(message: string): void {
+  const wasPlaying = mode === 'online';
+  closeSession();
+  if (wasPlaying) {
+    switchMode(null);
+    menu.showTitle();
+  }
+  menu.showLobby(null);
+  menu.showOnlineStatus(message, true);
+}
+
 const menu = new Menu({
   start(newMode, role, difficulty, lesson) {
     setRole(human, role);
     setRole(teammate, role === 'setter' ? 'spiker' : 'setter');
     for (const controller of [opponentController, opponentSetterController]) controller.skill = CPU_SKILL[difficulty];
+    if (newMode === 'online' && session?.isHost) {
+      // Everyone's role as picked in the lobby. The CPU teammates play like the usual teammate.
+      session.roles.forEach((each, index) => setRole([human, teammate, opponent, opponentSetter][index], each));
+      for (const controller of [opponentController, opponentSetterController]) controller.skill = CPU_SKILL.medium;
+    }
     switchMode(newMode);
     if (newMode === 'tutorial') tutorial.start(lesson.index, lesson.run);
   },
   quit: () => switchMode(null),
-  previewRole: (role) => (showcase.idle.role = role),
+  previewRole: (role) => {
+    showcase.idle.role = role;
+    pickedRole = role;
+    session?.setRole(role);
+  },
+  hostParty(onlineMode) {
+    closeSession();
+    const host = new OnlineHost(onlineMode, pickedRole);
+    session = host;
+    host.onChange = () => menu.showLobby(lobbyView());
+    host.onError = (message) => leaveOnline(message);
+    host.onGuestLeft = () => leaveOnline('A player left the game.');
+  },
+  joinParty(_onlineMode, code) {
+    closeSession();
+    const guest = new OnlineGuest(code, pickedRole);
+    session = guest;
+    guest.onChange = () => menu.showLobby(lobbyView());
+    guest.onLeft = (message) => leaveOnline(message);
+    guest.onStart = (you, roles) => {
+      guestStart = { you, roles };
+      menu.isOnlineGuest = true;
+      menu.startOnline();
+    };
+  },
+  leaveParty: () => closeSession(),
+  startParty() {
+    if (!session?.isHost || !session.isFull) return;
+    session.start();
+    menu.startOnline();
+  },
   // The loading screen stays up a moment even though the game is ready at once, because it is part of the look. The
   // game starts at the end of it, so nothing happens unseen, and it fades out once the game has drawn a frame or two.
   leaveTitle: (info, go) => {
@@ -205,7 +281,7 @@ function settingsRow(): HTMLElement {
 
 // Leaving the tab or the window pauses a game in progress, so nothing happens while nobody is looking.
 const pauseIfPlaying = (): void => {
-  if (mode !== null) menu.pauseGame();
+  if (mode !== null && mode !== 'online') menu.pauseGame(); // online the game goes on for the others
 };
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) pauseIfPlaying();
@@ -233,10 +309,15 @@ function switchMode(newMode: GameMode | null): void {
       controller.setTempo = 'slow';
     }
   }
+  if (mode === 'online' && newMode !== 'online') closeSession();
+  if (newMode === 'online' && session) {
+    if (session.isHost) hostGame ??= new HostGame(session, [human, teammate, opponent, opponentSetter], ballState, match);
+    else if (guestStart) guestGame ??= new GuestGame(session, [human, teammate, opponent, opponentSetter], guestStart.you, ballState, match);
+  }
   mode = newMode;
   attackGuide.showTutorialTiming = mode === 'tutorial';
-  keyHints.setVisible(mode === 'match' || mode === 'tutorial');
-  scoreboard.setVisible(mode === 'match');
+  keyHints.setVisible(mode === 'match' || mode === 'tutorial' || mode === 'online');
+  scoreboard.setVisible(mode === 'match' || mode === 'online');
   match.restart();
   habits.reset();
   if (mode === null) showcase.enter();
@@ -255,13 +336,17 @@ window.addEventListener('resize', () => {
 // Loop
 startGameLoop(
   (realDeltaSeconds) => {
-    sounds.setPaused(menu.isPaused);
-    if (menu.isPaused) return;
+    // Online the game never stops: the pause screen is only a menu over it.
+    const isStopped = menu.isPaused && mode !== 'online';
+    sounds.setPaused(isStopped);
+    if (isStopped) return;
     const deltaSeconds = clock.tick(realDeltaSeconds); // game time: everything below uses this
+    // A guest does not play the game itself: it shows the host's, and sends its own player's commands.
+    guestGame?.update(realDeltaSeconds, showContact);
 
     // Order matters: controllers write commands, then players act on them, then the ball moves,
     // and the visuals copy the result.
-    if (mode === 'match') match.update(deltaSeconds); // in practice the debug keys bring the next ball
+    if (mode === 'match' || hostGame) match.update(deltaSeconds); // in practice the debug keys bring the next ball
     let isSpaceForCoach = false; // a Space the coach used must not also make the player receive
     if (mode === 'tutorial') {
       // Space first lets the coach finish the sentence, then turns the page, starts the try or the next lesson.
@@ -277,12 +362,16 @@ startGameLoop(
         menu.showTitle();
       }
     }
-    if (mode === 'match' && match.isOver && match.winner && !menu.isOpen) {
+    const isMatch = mode === 'match' || mode === 'online';
+    // A guest waits for the counts from the host.
+    const stats = guestGame ? guestGame.stats() : match.stats;
+    if (isMatch && match.isOver && match.winner && stats && !menu.isOpen) {
       menu.showResult(
         `${TEAMS[match.winner].name} wins ${match.score.human} - ${match.score.ai}`,
-        createMatchSummary(match.stats, human, [human, teammate], [opponent, opponentSetter]),
+        createMatchSummary(stats, human, [human, teammate], [opponent, opponentSetter]),
       );
     }
+    if (guestGame && !match.isOver) menu.closeResult(); // the host started a rematch
     if (mode === 'tutorial') {
       // The lesson says which players the CPU runs right now, to feed balls or to show something. The others wait.
       const acting = tutorial.cpuPlayers;
@@ -307,6 +396,16 @@ startGameLoop(
         if (acting.includes(player)) controller.update(deltaSeconds);
         else if (player !== human) player.commands.moveX = player.commands.moveZ = 0;
       }
+    } else if (guestGame) {
+      humanController.update();
+      guestGame.sendInput(human);
+    } else if (hostGame) {
+      humanController.update();
+      const others = [[teammate, cpuController], [opponent, opponentController], [opponentSetter, opponentSetterController]] as const;
+      for (const [player, controller] of others) {
+        if (hostGame.isRemote(player)) hostGame.steer(player);
+        else controller.update(deltaSeconds);
+      }
     } else if (mode !== null) {
       humanController.update();
       cpuController.update(deltaSeconds);
@@ -314,9 +413,10 @@ startGameLoop(
       opponentSetterController.update(deltaSeconds);
     }
     let isHit = false;
-    for (const { state } of players) {
+    for (const { state } of guestGame ? [] : players) {
       const contact = updatePlayerActions(state, ballState, deltaSeconds);
       if (contact) showContact(state, contact);
+      if (contact) hostGame?.recordContact(state, contact);
       if (contact && mode === 'tutorial') tutorial.onContact(state, contact);
       if (contact && state === habits.of && (contact.kind === 'spike' || contact.kind === 'tip')) {
         habits.record(contact.position.x, aimOf(state), contact.kind === 'tip');
@@ -329,14 +429,16 @@ startGameLoop(
       }
       updatePlayerFacing(state, ballState, deltaSeconds);
     }
-    separateTeammates(human, teammate, deltaSeconds);
-    separateTeammates(opponent, opponentSetter, deltaSeconds);
+    if (!guestGame) {
+      separateTeammates(human, teammate, deltaSeconds);
+      separateTeammates(opponent, opponentSetter, deltaSeconds);
+    }
     if (mode === null) {
       showcaseDrag.update(realDeltaSeconds);
       showcase.update(deltaSeconds, showcaseDrag.turn);
     }
     // A spiked, blocked or served ball leaves on the next frame, so the hit pause shows it on the hand and not already far away.
-    if (!isHit) stepBall(ballState, deltaSeconds);
+    if (!isHit && !guestGame) stepBall(ballState, deltaSeconds);
 
     for (const { state, visual } of players) {
       const isShowcase = mode === null && state === human;
@@ -368,11 +470,12 @@ startGameLoop(
     scoreboard.update(match);
     // The crowd cheers after a point, and again while a set point is about to be served.
     const isExpectant = match.setPoint !== null && match.isWaiting;
-    const crowdMood = mode !== 'match' ? 'quiet' : match.isCelebrating ? 'cheering' : isExpectant ? 'expectant' : 'quiet';
+    const crowdMood = !isMatch ? 'quiet' : match.isCelebrating ? 'cheering' : isExpectant ? 'expectant' : 'quiet';
     scenery.update(deltaSeconds, crowdMood !== 'quiet', ballState.position);
-    sounds.updateMatch(mode === 'match' ? match : null, crowdMood);
+    sounds.updateMatch(isMatch ? match : null, crowdMood);
     keyHints.update(ballState);
 
+    hostGame?.update(realDeltaSeconds);
     for (const { state } of players) state.commands.endFrame(deltaSeconds);
     input.endFrame(); // clear "just pressed / just released" for the next frame
   },

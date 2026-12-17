@@ -22,11 +22,17 @@ export class PlayerCommands {
   moveZ = 0;
   /** A block keeps loading while this is true and jumps when it ends. */
   isHoldingBlock = false;
+  /**
+   * Extra seconds a press may wait. For a player online, whose presses arrive late: they come in already aged by the
+   * delay, so the timing is judged from when the key went down, and they need that much longer before they expire.
+   */
+  allowance = 0;
 
   private readonly queue: QueuedCommand[] = [];
 
-  press(command: ActionCommand): void {
-    this.queue.push({ command, age: 0 });
+  /** @param age seconds since the key went down, for a press that arrives late */
+  press(command: ActionCommand, age = 0): void {
+    this.queue.push({ command, age });
   }
 
   /** If `command` is waiting, removes the oldest one and returns its age. Otherwise returns null. */
@@ -38,7 +44,7 @@ export class PlayerCommands {
   /** Ages the waiting presses and drops expired ones. Call once per frame, after the actions had their chance. */
   endFrame(deltaSeconds: number): void {
     for (const queued of this.queue) queued.age += deltaSeconds;
-    while (this.queue.length > 0 && this.queue[0].age > COMMAND_QUEUE_SECONDS) this.queue.shift();
+    while (this.queue.length > 0 && this.queue[0].age > COMMAND_QUEUE_SECONDS + this.allowance) this.queue.shift();
   }
 
   /** Forgets every waiting press, so a press meant for one role or rally cannot fire in the next. */
