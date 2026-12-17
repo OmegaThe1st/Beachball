@@ -68,6 +68,8 @@ interface Lesson {
   pointer?(world: TutorialWorld, tutorial: Tutorial): THREE.Vector3 | null;
   /** Not part of the full run: a short extra lesson, picked from the list. */
   isBonus?: boolean;
+  /** Part of the quick start, the short run for players who already know volleyball. */
+  isQuick?: boolean;
   /** The serve ring is green only in the perfect window, the one that floats. */
   wantsPerfectServe?: boolean;
   /** The player cannot move or press anything while this is true. */
@@ -270,6 +272,9 @@ function tempoCue({ human, ball }: TutorialWorld, { blueTempo }: Tutorial): Timi
 
 const TEAM_NAMES: Record<CourtHalf, string> = { human: 'Blue', ai: 'Red' };
 
+/** The whole course, the quick start (only `isQuick` lessons), or a single lesson. */
+export type TutorialRun = 'full' | 'quick' | 'one';
+
 export const LESSONS: readonly Lesson[] = [
   {
     // First the whole game, so that every later lesson has a place in it.
@@ -304,6 +309,7 @@ export const LESSONS: readonly Lesson[] = [
   },
   {
     name: 'Serve',
+    isQuick: true,
     intro: [
       'Every rally starts with a serve, from behind the back line of your half.',
       "The serve is about timing. We start in slow motion and speed up with every good serve. I'll zoom in on you.",
@@ -348,6 +354,7 @@ export const LESSONS: readonly Lesson[] = [
   },
   {
     name: 'Receive',
+    isQuick: true,
     intro: [
       'When the other team serves, you receive: a low pass with your forearms, high up to your setter.',
       'The ring on the sand shows where the ball would land. Receive it just in front of the ring: press [Space] as it arrives.',
@@ -423,6 +430,7 @@ export const LESSONS: readonly Lesson[] = [
   },
   {
     name: 'Spike',
+    isQuick: true,
     intro: [
       "Now the attack. You're the spiker: your setter puts the ball up near the net, you jump and hit it over.",
       'Two presses. The first [J] starts your run-up, the approach. The second [J], in the air, hits the ball.',
@@ -486,6 +494,7 @@ export const LESSONS: readonly Lesson[] = [
   },
   {
     name: 'Block',
+    isQuick: true,
     intro: [
       'Now red attacks. The first defence is at the net: jump with your hands up and the spike bounces straight back. That is a block.',
       'Hold [J] to crouch, let go to jump. The label above you says when.',
@@ -608,6 +617,7 @@ export const LESSONS: readonly Lesson[] = [
   {
     // Everything together: red serves and everyone plays for real, a little slowed down.
     name: 'Play a point',
+    isQuick: true,
     intro: [
       "Last one: a real rally. Red serves, everyone plays for real, and all your guides stay on. You're the spiker.",
       'Receive, let your setter set, attack, defend. Win the point!',
@@ -926,7 +936,7 @@ export class Tutorial {
   successes = 0;
   /** Failed tries so far in this lesson. */
   failures = 0;
-  private onlyOne = false;
+  private run: TutorialRun = 'full';
 
   constructor(
     private readonly world: TutorialWorld,
@@ -955,9 +965,17 @@ export class Tutorial {
     this.clock.hold(realSeconds);
   }
 
-  /** Started from the first lesson, not a single lesson picked from the list. */
-  get isFullRun(): boolean {
-    return !this.onlyOne;
+  /** A whole run, full or quick, not a single lesson picked from the list. */
+  get isRun(): boolean {
+    return this.run !== 'one';
+  }
+
+  /** The lesson after this one in the run, or -1 when this is the last. */
+  get nextLessonIndex(): number {
+    if (this.run === 'one') return -1;
+    const fits = (each: Lesson) => (this.run === 'quick' ? each.isQuick === true : each.isBonus === this.lesson.isBonus);
+    const offset = LESSONS.slice(this.lessonIndex + 1).findIndex(fits);
+    return offset < 0 ? -1 : this.lessonIndex + 1 + offset;
   }
 
 
@@ -1011,11 +1029,11 @@ export class Tutorial {
     return this.lesson.focus?.(this.world, this) ?? null;
   }
 
-  /** From the given lesson; with `onlyOne` the tutorial ends after it. */
-  start(lessonIndex: number, onlyOne: boolean): void {
+  /** From the given lesson: the whole run, the quick start, or only that one lesson. */
+  start(lessonIndex: number, run: TutorialRun): void {
     this.fade = 0;
     this.readText = null;
-    this.onlyOne = onlyOne;
+    this.run = run;
     this.isFinished = false;
     this.startLesson(lessonIndex);
   }
@@ -1143,13 +1161,13 @@ export class Tutorial {
   }
 
   private nextLesson(): void {
-    const next = LESSONS[this.lessonIndex + 1];
-    if (this.onlyOne || next === undefined || (next.isBonus && !this.lesson.isBonus)) {
+    const next = this.nextLessonIndex;
+    if (next < 0) {
       this.isFinished = true;
       this.stop();
       return;
     }
-    this.startLesson(this.lessonIndex + 1);
+    this.startLesson(next);
   }
 
   private startLesson(index: number): void {

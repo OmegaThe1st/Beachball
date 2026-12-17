@@ -1,6 +1,7 @@
 import { DIFFICULTIES, Difficulty } from '../gameplay/actionConfig';
 import { PlayerRole } from '../gameplay/playerState';
-import { COACH_NAME, LESSONS } from '../gameplay/tutorial';
+import { COACH_NAME, LESSONS, type TutorialRun } from '../gameplay/tutorial';
+import { LoadingInfo } from './loadingScreen';
 import { COACH_SVG } from './tutorialPanel';
 
 /**
@@ -9,69 +10,106 @@ import { COACH_SVG } from './tutorialPanel';
  */
 export type GameMode = 'match' | 'practice' | 'tutorial';
 
-/** Where the tutorial begins, and whether it stops after that one lesson. */
+/** Where the tutorial begins, and which lessons follow. */
 export interface LessonChoice {
   index: number;
-  onlyOne: boolean;
+  run: TutorialRun;
 }
 
 interface MenuActions {
   start(mode: GameMode, role: PlayerRole, difficulty: Difficulty, lesson: LessonChoice): void;
   quit(): void;
   skipLesson(): void;
+  /**
+   * Leaving the start screen for the game: the menu no longer reacts, and `go` starts the game once the way there
+   * (the character's send-off and the loading screen) is ready for it.
+   */
+  leaveTitle(info: LoadingInfo, go: () => void): void;
+  /** The role picked on the start screen, before Play. */
+  previewRole(role: PlayerRole): void;
 }
 
 /** Set once the whole tutorial has been run, which unlocks its single lessons. */
 const TUTORIAL_DONE_KEY = 'beachball.tutorialDone';
 
+/** How hard each difficulty is, out of five dots. */
+const DIFFICULTY_DOTS: Record<Difficulty, number> = { easy: 2, medium: 3, hard: 5 };
+
+/* Dark charcoal panels, thin borders and one gold accent. The start screen is a panel on the left, so the beach
+   still shows on the right. */
 const CSS = `
-.menu { position:fixed; inset:0; z-index:10; display:flex; align-items:center; justify-content:center;
-  background:rgba(16,24,40,0.45); color:#fff; font:600 15px/1.3 system-ui,sans-serif; }
+.menu { --gold:#f5c542; --gold-soft:rgba(245,197,66,0.12); --line:#2c2c2c; --panel:#161616; --muted:#9a9a9a;
+  position:fixed; inset:0; z-index:10; display:flex; align-items:center; justify-content:center;
+  background:rgba(8,8,8,0.55); color:#f2f2f2; font:600 15px/1.3 system-ui,'Segoe UI',sans-serif; }
 .menu[hidden] { display:none; }
-.menu-card { box-sizing:border-box; width:340px; max-width:92vw; padding:28px; border-radius:20px; display:grid; gap:12px;
-  background:rgba(16,24,40,0.88); box-shadow:0 12px 40px rgba(0,0,0,0.35); }
-.menu h1 { margin:0 0 8px; font-size:34px; font-weight:800; text-align:center; }
-.menu button { font:inherit; color:inherit; border:0; border-radius:12px; padding:13px 16px; cursor:pointer;
-  background:rgba(255,255,255,0.12); }
-.menu button:hover { background:rgba(255,255,255,0.22); }
-/* Keyboard focus: the hover color, no ring. */
-.menu button:focus-visible { outline:none; background:rgba(255,255,255,0.22); }
-.menu button small { display:block; margin-top:2px; font-size:12px; font-weight:500; opacity:0.75; }
-.menu .primary, .menu [aria-pressed=true] { background:#ffe066; color:#101828; }
-.menu .primary:hover, .menu [aria-pressed=true]:hover, .menu .primary:focus-visible { background:#ffeb99; }
-.menu-choice { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:8px; margin:0 0 8px; padding:0; border:0; }
-.menu-choice legend { padding:0 0 6px; font-size:13px; opacity:0.8; }
-.menu-choice button { padding-inline:8px; }
-/* The tutorial's menu: the card flies from the middle to a wide bar at the top, so the court shows below it. */
-.menu:has(.menu-bar) { background:rgba(16,24,40,0.15); }
-.menu-card.menu-bar { position:fixed; left:50%; top:16px; transform:translateX(-50%); width:min(1240px,97vw);
-  display:flex; align-items:center; gap:10px; padding:14px 18px; }
-/* An empty card that moves from the last screen's place to the bar's, while the bar itself waits to fade in. */
-.menu-ghost { position:fixed; z-index:11; border-radius:20px; background:rgba(16,24,40,0.88); pointer-events:none;
-  box-shadow:0 12px 40px rgba(0,0,0,0.35); }
-.menu-card.menu-bar { background:rgba(16,24,40,0.92); box-shadow:none; }
-.menu-bar h1 { margin:0; font-size:22px; line-height:1.1; text-align:left; }
-.menu-bar button { white-space:nowrap; }
-.menu-tutorial-head { display:flex; align-items:center; gap:10px; flex:none; margin-right:4px; }
-.menu-tutorial-head svg { display:block; width:44px; height:auto; }
-.menu-tutorial-head small { display:block; margin-top:2px; font-size:12px; font-weight:500; opacity:0.7; }
-.menu .menu-start { padding:13px 20px; }
-.menu .menu-ghost-button { background:transparent; border:1px solid rgba(255,255,255,0.2); }
-.menu-tutorial-note { flex:1; font-size:13px; font-weight:500; opacity:0.75; }
-.menu-tutorial-note[hidden] { display:none; }
-/* A lesson: a number (or a star for a bonus) in a small round badge, then its name. */
-.menu .menu-lesson { display:flex; align-items:center; gap:7px; padding:9px 13px 9px 9px; font-size:14px; border-radius:999px; }
-.menu-lesson b { display:grid; place-items:center; width:22px; height:22px; border-radius:50%; font-size:12px;
-  background:rgba(255,255,255,0.16); }
-/* The single lessons: a few at a time, and arrows that scroll to the next few. */
-.menu-lessons { display:flex; flex:1; min-width:0; align-items:center; gap:6px; }
-.menu-lessons-track { display:flex; flex:1; min-width:0; gap:8px; overflow:hidden; scroll-behavior:smooth; }
-.menu .menu-arrow { flex:none; width:34px; height:34px; padding:0; border-radius:50%; font-size:20px; line-height:1; }
-.menu .menu-arrow:disabled { opacity:0.25; cursor:default; background:rgba(255,255,255,0.12); }
-.menu-lessons[hidden], .menu-bar .menu-sound { display:none; }
+.menu-card { box-sizing:border-box; width:360px; max-width:92vw; padding:28px; border-radius:16px; display:grid; gap:10px;
+  background:var(--panel); border:1px solid var(--line); box-shadow:0 18px 50px rgba(0,0,0,0.5); }
+.menu h1 { margin:0 0 8px; font-size:30px; font-weight:800; letter-spacing:-0.02em; text-align:center; }
+.menu button { font:inherit; color:inherit; border:1px solid var(--line); border-radius:10px; padding:12px 16px;
+  cursor:pointer; background:#1f1f1f; transition:background .12s, border-color .12s; }
+.menu button:hover, .menu button:focus-visible { outline:none; background:#262626; border-color:#3a3a3a; }
+.menu button small { display:block; margin-top:3px; font-size:12px; font-weight:500; color:var(--muted); }
+.menu button:disabled { cursor:default; opacity:0.45; background:#1a1a1a; border-color:var(--line); }
+.menu .primary { background:var(--gold); border-color:var(--gold); color:#141414; font-weight:800; }
+.menu .primary small { color:rgba(20,20,20,0.7); }
+.menu .primary:hover, .menu .primary:focus-visible { background:#ffd45e; border-color:#ffd45e; }
+.menu [aria-pressed=true], .menu [aria-pressed=true]:hover { background:var(--gold-soft); border-color:var(--gold); color:var(--gold); }
+.menu-ghost { position:fixed; z-index:11; border-radius:16px; background:var(--panel, #161616); pointer-events:none; }
+.menu-label { margin:0 0 8px; font-size:11px; font-weight:700; letter-spacing:0.12em; text-transform:uppercase; color:var(--muted); }
+.menu-badge { display:inline-block; margin-left:6px; padding:1px 6px; border:1px solid var(--gold); border-radius:4px;
+  font-size:10px; font-weight:800; letter-spacing:0.06em; color:var(--gold); vertical-align:middle; }
+
+/* The start screen. */
+.menu:has(.menu-home) { justify-content:flex-start; align-items:stretch;
+  background:linear-gradient(90deg, rgba(8,8,8,0.6), rgba(8,8,8,0.25) 640px, rgba(8,8,8,0) 75%); }
+/* The empty part of the start screen turns the character. */
+.menu:has(.menu-home) { cursor:grab; touch-action:none; }
+.menu.is-dragging { cursor:grabbing; }
+/* After Play: the panel slides away and nothing reacts to a second press. */
+.menu.is-leaving { pointer-events:none; background:transparent; transition:background .45s; }
+.menu.is-leaving .menu-home { transform:translateX(-100%); opacity:0;
+  transition:transform .45s cubic-bezier(.5,0,.75,0), opacity .45s; }
+.menu-card.menu-home { cursor:auto; touch-action:auto;  width:min(600px,100vw); max-width:none; height:100%; overflow:auto; display:flex; flex-direction:column;
+  gap:22px; padding:34px 44px; border:0; border-right:1px solid var(--line); border-radius:0; background:rgba(20,20,20,0.96); }
+.menu-brand { display:flex; align-items:center; gap:9px; font-size:19px; font-weight:800; color:var(--gold); }
+.menu-brand i { width:22px; height:22px; border-radius:50%; border:2.5px solid var(--gold); box-sizing:border-box;
+  background:radial-gradient(circle at 30% 30%, transparent 45%, var(--gold) 47% 55%, transparent 57%); }
+.menu-hero h1 { margin:0; font-size:82px; line-height:0.95; font-weight:900; letter-spacing:-0.05em; text-align:left; color:var(--gold); }
+.menu-hero p { margin:8px 0 0; font-size:14px; font-weight:500; color:var(--muted); }
+.menu-tabs { display:flex; gap:26px; border-bottom:1px solid var(--line); }
+.menu .menu-tabs button { padding:0 0 12px; border:0; border-bottom:2px solid transparent; border-radius:0; background:none;
+  font-size:16px; font-weight:700; color:var(--muted); margin-bottom:-1px; }
+.menu .menu-tabs button:hover, .menu .menu-tabs button:focus-visible { background:none; color:#f2f2f2; }
+.menu .menu-tabs [aria-selected=true] { color:var(--gold); border-bottom-color:var(--gold); background:none; }
+.menu-pane { display:grid; gap:20px; align-content:start; }
+.menu-pane[hidden] { display:none; }
+/* A row of choice cards: a big title, a small note and a row of dots, like a level. */
+.menu-cards { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:10px; margin:0; padding:0; border:0; }
+.menu .menu-cards button { display:grid; justify-items:center; gap:4px; padding:14px 8px; font-size:20px; font-weight:800; }
+.menu-cards button small { margin:0; text-align:center; }
+.menu-dots { display:flex; gap:4px; }
+.menu-dots span { width:6px; height:6px; border-radius:50%; background:#3a3a3a; }
+.menu-dots span.on { background:#4ade80; }
+.menu-actions { display:grid; grid-template-columns:1.3fr 1fr; gap:10px; }
+.menu .menu-big { padding:17px; font-size:17px; }
+.menu .menu-plain { background:transparent; }
+/* The tutorial on the Learn tab. */
+.menu-coach { display:flex; align-items:center; gap:14px; }
+.menu-coach svg { display:block; width:52px; height:auto; flex:none; }
+.menu-coach strong { display:block; font-size:18px; }
+.menu-coach span { font-size:13px; font-weight:500; color:var(--muted); }
+.menu-runs { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.menu .menu-runs button { padding:18px 16px; text-align:left; font-size:17px; }
+.menu-lessons { display:flex; flex-wrap:wrap; gap:8px; }
+.menu-lessons[hidden], .menu-note[hidden] { display:none; }
+.menu .menu-lesson { display:flex; align-items:center; gap:8px; padding:8px 13px 8px 8px; font-size:14px; border-radius:999px; }
+.menu-lesson b { display:grid; place-items:center; width:22px; height:22px; border-radius:50%; font-size:12px; background:#2c2c2c; }
+.menu-lesson.bonus b { background:var(--gold-soft); color:var(--gold); }
+.menu-note { margin:0; font-size:13px; font-weight:500; color:var(--muted); }
+/* Sound and full screen. */
 .menu-sound { display:flex; align-items:center; gap:14px; margin-top:4px; }
 .menu-sound button { flex:none; width:104px; padding:9px 0; font-size:13px; }
-.menu-sound input { flex:1; min-width:0; accent-color:#ffe066; }
+.menu-sound input { flex:1; min-width:0; accent-color:var(--gold); }
 .menu-sound button.menu-icon { width:40px; padding:9px 0; display:flex; align-items:center; justify-content:center; }
 `;
 
@@ -81,28 +119,30 @@ const CSS = `
  */
 export class Menu {
   private readonly element = document.createElement('div');
-  private readonly title: HTMLElement;
+  private readonly title = document.createElement('div');
   private readonly pause: HTMLElement;
   private readonly result: HTMLElement;
   private readonly resultText: HTMLElement;
   private readonly resultDetails = document.createElement('div');
-  private readonly lessons: HTMLElement;
-  private readonly tutorialButton: HTMLButtonElement;
-  private readonly playButton: HTMLButtonElement;
+  private readonly showTab: (tab: 'play' | 'learn' | 'settings') => void;
+  private readonly settings = document.createElement('div');
+  private readonly learnBadge = document.createElement('span');
   private readonly lessonList = document.createElement('div');
-  private readonly tutorialNote = document.createElement('div');
+  private readonly tutorialNote = document.createElement('p');
   /** Only in the tutorial, and only here, so it cannot be pressed by accident. */
   private readonly skipButton = button('Skip lesson', () => {
     this.actions.skipLesson();
     this.close();
   });
   private isTutorialDone = readTutorialDone();
-  private lesson: LessonChoice = { index: 0, onlyOne: false };
+  private lesson: LessonChoice = { index: 0, run: 'full' };
   private role: PlayerRole = 'setter';
   private difficulty: Difficulty = 'medium';
   private mode: GameMode = 'match';
+  /** Play was pressed on the start screen and the game is on its way: further presses do nothing. */
+  private isLeaving = false;
 
-  /** @param soundControl shown at the bottom of every screen */
+  /** @param soundControl shown on the Settings tab and the pause screen */
   constructor(
     private readonly actions: MenuActions,
     private readonly soundControl: HTMLElement,
@@ -111,65 +151,106 @@ export class Menu {
     style.textContent = CSS;
     document.head.appendChild(style);
 
-    const roles = choice('Your role', ['setter', 'spiker'], this.role, (role) => (this.role = role));
-    const difficulties = choice('Opponents', DIFFICULTIES, this.difficulty, (difficulty) => (this.difficulty = difficulty));
+    // The Play tab: the mode (online comes later), the role, the opponents, then the big button.
+    const modes = cards('Mode', [
+      { value: 'cpu', title: 'vs CPU', note: 'You + CPU teammate' },
+      { value: '1v1', title: '1v1', note: 'Online', isSoon: true },
+      { value: '2v2', title: '2v2', note: 'Online', isSoon: true },
+    ], 'cpu', () => {});
+    const roles = cards('Your role', [
+      { value: 'setter' as const, title: 'Setter', note: 'Sets up the attack' },
+      { value: 'spiker' as const, title: 'Spiker', note: 'Jumps and hits' },
+    ], this.role, (role) => {
+      this.role = role;
+      this.actions.previewRole(role);
+    });
+    const difficulties = cards('Opponents', DIFFICULTIES.map((each) => ({
+      value: each,
+      title: each[0].toUpperCase() + each.slice(1),
+      dots: DIFFICULTY_DOTS[each],
+    })), this.difficulty, (difficulty) => (this.difficulty = difficulty));
+    const play = button('Play vs CPU', () => this.start('match'), 'One set, first to 11');
+    play.className = 'primary menu-big';
+    const friends = button('Play with friends', () => {}, 'Coming soon');
+    friends.className = 'menu-big';
+    friends.disabled = true;
+    const actionRow = div('menu-actions', play, friends);
+    const playPane = div('menu-pane', modes, roles, difficulties, actionRow);
+    // Practice is the debug tools' mode, so it only exists on the dev server.
+    if (import.meta.env.DEV) {
+      const practice = button('Practice', () => this.start('practice'), 'With all the testing tools');
+      practice.className = 'menu-plain';
+      playPane.append(practice);
+    }
 
-    const play = button('Play', () => this.start('match'), 'First to 11, with a CPU teammate');
-    const resume = button('Resume', () => this.close());
-    play.className = resume.className = 'primary';
-    this.playButton = play;
-    this.tutorialButton = button('Tutorial', () => this.open(this.lessons), 'A coach shows you the game');
-    this.title = card(
-      'Beachball',
-      roles,
-      difficulties,
-      play,
-      this.tutorialButton,
-      // Practice is the debug tools' mode, so it only exists on the dev server.
-      ...(import.meta.env.DEV ? [button('Practice', () => this.start('practice'), 'With all the testing tools')] : []),
-    );
-    // Single lessons only show once the whole tutorial has been run.
-    const startHere = button('▶  Start here', () => this.startLesson({ index: 0, onlyOne: false }));
-    startHere.className = 'primary menu-start';
-    const list = this.lessonList;
-    list.className = 'menu-lessons';
-    const track = document.createElement('div');
-    track.className = 'menu-lessons-track';
-    track.append(
+    // The Learn tab: the coach, the two runs, then the single lessons once a run is done.
+    const coach = div('menu-coach');
+    coach.innerHTML = COACH_SVG;
+    const coachText = document.createElement('div');
+    const coachName = document.createElement('strong');
+    coachName.textContent = `Tutorial with ${COACH_NAME}`;
+    const coachNote = document.createElement('span');
+    coachNote.textContent = 'Short lessons in slow motion that speed up as you get it.';
+    coachText.append(coachName, coachNote);
+    coach.append(coachText);
+    const quickCount = LESSONS.filter((each) => each.isQuick).length;
+    const mainCount = LESSONS.filter((each) => !each.isBonus).length;
+    // The quick start skips what a volleyball player knows; the full course is for anyone new to the game.
+    const quickStart = button('▶  Quick start', () => this.startLesson({ index: LESSONS.findIndex((each) => each.isQuick), run: 'quick' }),
+      `${quickCount} lessons · you know volleyball`);
+    quickStart.className = 'primary';
+    const fullCourse = button('Full course', () => this.startLesson({ index: 0, run: 'full' }),
+      `${mainCount} lessons · new to volleyball`);
+    const lessonsLabel = label('Single lessons');
+    this.lessonList.className = 'menu-lessons';
+    this.lessonList.append(
       ...LESSONS.map(({ name, isBonus }, index) => lessonButton(isBonus ? '★' : String(index + 1), name, isBonus === true, () =>
-        this.startLesson({ index, onlyOne: true }),
+        this.startLesson({ index, run: 'one' }),
       )),
     );
-    const back = arrow('‹', 'Earlier lessons', () => track.scrollBy({ left: -track.clientWidth * 0.8 }));
-    const forward = arrow('›', 'More lessons', () => track.scrollBy({ left: track.clientWidth * 0.8 }));
-    // Each arrow only works while there is more to see on its side.
-    const updateArrows = () => {
-      back.disabled = track.scrollLeft <= 1;
-      forward.disabled = track.scrollLeft + track.clientWidth >= track.scrollWidth - 1;
+    this.tutorialNote.className = 'menu-note';
+    this.tutorialNote.textContent = 'Finish the quick start or the full course to replay any lesson and try the bonus ones.';
+    const learnPane = div('menu-pane', coach, div('menu-runs', quickStart, fullCourse),
+      div('', lessonsLabel, this.lessonList, this.tutorialNote));
+
+    // The Settings tab: the sound row moves here while the start screen is open.
+    this.settings.append(label('Sound'));
+    const settingsPane = div('menu-pane', this.settings);
+
+    const panes = { play: playPane, learn: learnPane, settings: settingsPane };
+    const tabRow = div('menu-tabs');
+    tabRow.setAttribute('role', 'tablist');
+    const tabButtons = (Object.keys(panes) as (keyof typeof panes)[]).map((key) => {
+      const tab = button(key[0].toUpperCase() + key.slice(1), () => this.showTab(key));
+      tab.setAttribute('role', 'tab');
+      if (key === 'learn') tab.append(this.learnBadge);
+      return tab;
+    });
+    tabRow.append(...tabButtons);
+    this.showTab = (tab) => {
+      (Object.keys(panes) as (keyof typeof panes)[]).forEach((key, index) => {
+        panes[key].hidden = key !== tab;
+        tabButtons[index].setAttribute('aria-selected', String(key === tab));
+      });
+      panes[tab].querySelector<HTMLElement>('.primary')?.focus(); // so Enter is enough
     };
-    track.addEventListener('scroll', updateArrows);
-    new ResizeObserver(updateArrows).observe(track);
-    list.append(back, track, forward);
-    // The coach and what the tutorial is, the start, then the single lessons (or, before the first run, a note).
-    const mainCount = LESSONS.filter((each) => !each.isBonus).length;
-    const head = document.createElement('div');
-    head.className = 'menu-tutorial-head';
-    head.innerHTML = COACH_SVG;
-    const heading = document.createElement('div');
-    const title = document.createElement('h1');
-    title.textContent = 'Tutorial';
-    const subtitle = document.createElement('small');
-    subtitle.textContent = `With ${COACH_NAME} · ${mainCount} lessons · about 5 min`;
-    heading.append(title, subtitle);
-    head.append(heading);
-    this.tutorialNote.className = 'menu-tutorial-note';
-    this.tutorialNote.textContent = 'Short lessons, from the serve to a real point. After your first run you can replay any lesson, and try the bonus ones.';
-    const backButton = button('Back', () => this.open(this.title));
-    backButton.className = 'menu-ghost-button';
-    this.lessons = document.createElement('div');
-    this.lessons.className = 'menu-card menu-bar';
-    this.lessons.append(head, startHere, list, this.tutorialNote, backButton);
+    this.learnBadge.className = 'menu-badge';
+    this.learnBadge.textContent = 'START HERE';
+
+    const brand = div('menu-brand', document.createElement('i'));
+    brand.append('beachball');
+    const hero = div('menu-hero');
+    const heading = document.createElement('h1');
+    heading.textContent = 'BEACH';
+    const tagline = document.createElement('p');
+    tagline.textContent = 'Two-on-two volleyball on the sand';
+    hero.append(heading, tagline);
+    this.title.className = 'menu-card menu-home';
+    this.title.append(brand, hero, tabRow, playPane, learnPane, settingsPane);
     this.showTutorialState();
+
+    const resume = button('Resume', () => this.close());
+    resume.className = 'primary';
     this.pause = card(
       'Paused',
       resume,
@@ -216,6 +297,16 @@ export class Menu {
     return this.isOpen && this.pause.isConnected;
   }
 
+  /** The start screen is open, with the character beside it. */
+  get isTitleOpen(): boolean {
+    return this.isOpen && this.title.isConnected;
+  }
+
+  /** The layer over the game: a press on it, outside every card, reaches nothing else. */
+  get surface(): HTMLElement {
+    return this.element;
+  }
+
   get isOpen(): boolean {
     return !this.element.hidden;
   }
@@ -231,12 +322,12 @@ export class Menu {
     this.showTutorialState();
   }
 
-  /** Before the first full run the tutorial is the suggested start, and it has no single lessons yet. */
+  /** Before the first run the Learn tab is the suggested start, and it has no single lessons yet. */
   private showTutorialState(): void {
     this.lessonList.hidden = !this.isTutorialDone;
     this.tutorialNote.hidden = this.isTutorialDone;
-    this.tutorialButton.className = this.isTutorialDone ? '' : 'primary';
-    this.playButton.className = this.isTutorialDone ? 'primary' : '';
+    this.learnBadge.hidden = this.isTutorialDone;
+    this.showTab(this.isTutorialDone ? 'play' : 'learn');
   }
 
   /** Back to the start screen, for example when the tutorial is over. */
@@ -250,9 +341,32 @@ export class Menu {
   }
 
   private start(mode: GameMode): void {
+    if (this.isLeaving) return;
     this.mode = mode;
-    this.actions.start(mode, this.role, this.difficulty, this.lesson);
-    this.close();
+    const go = (): void => {
+      this.isLeaving = false;
+      this.element.classList.remove('is-leaving');
+      this.actions.start(mode, this.role, this.difficulty, this.lesson);
+      this.close();
+    };
+    if (!this.isTitleOpen) {
+      go(); // Restart and Play again go straight back in
+      return;
+    }
+    this.isLeaving = true;
+    this.element.classList.add('is-leaving');
+    (document.activeElement as HTMLElement | null)?.blur();
+    this.actions.leaveTitle(this.loadingInfo(mode), go);
+  }
+
+  /** What the loading screen says is starting. */
+  private loadingInfo(mode: GameMode): LoadingInfo {
+    const role = capitalized(this.role);
+    if (mode === 'match') return { mode: 'vs CPU', detail: `${role} · ${capitalized(this.difficulty)} opponents` };
+    if (mode === 'practice') return { mode: 'Practice', detail: role };
+    const { index, run } = this.lesson;
+    const name = run === 'quick' ? 'Quick start' : run === 'full' ? 'Full course' : LESSONS[index].name;
+    return { mode: name, detail: `Tutorial with ${COACH_NAME}` };
   }
 
   private quit(): void {
@@ -264,11 +378,12 @@ export class Menu {
     this.skipButton.hidden = this.mode !== 'tutorial';
     const previous = this.isOpen ? this.element.firstElementChild : null;
     const from = previous?.getBoundingClientRect() ?? null;
-    screen.append(this.soundControl); // there is only one, so it moves along
+    // There is only one sound row, so it moves along: to the Settings tab, or to the bottom of a card.
+    (screen === this.title ? this.settings : screen).append(this.soundControl);
     this.element.replaceChildren(screen);
     this.element.hidden = false;
-    screen.querySelector<HTMLElement>('.primary')?.focus(); // so Enter is enough
-    if (from && screen !== previous) morph(from, screen);
+    (screen.querySelector<HTMLElement>('.menu-pane:not([hidden]) .primary') ?? screen.querySelector<HTMLElement>('.primary'))?.focus(); // so Enter is enough
+    if (from && screen !== previous && screen !== this.title && previous !== this.title) morph(from, screen);
   }
 
   private close(): void {
@@ -300,6 +415,10 @@ function morph(from: DOMRect, screen: HTMLElement): void {
   screen.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, delay: MORPH_MS - 60, fill: 'backwards' });
 }
 
+function capitalized(text: string): string {
+  return text[0].toUpperCase() + text.slice(1);
+}
+
 function readTutorialDone(): boolean {
   try {
     return localStorage.getItem(TUTORIAL_DONE_KEY) === '1';
@@ -311,18 +430,11 @@ function readTutorialDone(): boolean {
 /** A lesson in the list: its number (or a star) in a badge, then its name. */
 function lessonButton(badge: string, name: string, isBonus: boolean, onClick: () => void): HTMLButtonElement {
   const element = button('', onClick);
-  element.className = 'menu-lesson';
+  element.className = isBonus ? 'menu-lesson bonus' : 'menu-lesson';
   const mark = document.createElement('b');
   mark.textContent = badge;
   element.append(mark, name);
   element.title = isBonus ? `Bonus lesson: ${name}` : `Lesson ${badge}: ${name}`;
-  return element;
-}
-
-function arrow(text: string, label: string, onClick: () => void): HTMLButtonElement {
-  const element = button(text, onClick);
-  element.className = 'menu-arrow';
-  element.setAttribute('aria-label', label);
   return element;
 }
 
@@ -338,20 +450,55 @@ function button(text: string, onClick: () => void, note?: string): HTMLButtonEle
   return element;
 }
 
-/** A row of buttons of which exactly one is chosen. */
-function choice<T extends string>(label: string, options: readonly T[], initial: T, onChoose: (option: T) => void): HTMLElement {
-  const element = document.createElement('fieldset');
-  element.className = 'menu-choice';
-  const legend = document.createElement('legend');
-  legend.textContent = label;
+function div(className: string, ...content: HTMLElement[]): HTMLDivElement {
+  const element = document.createElement('div');
+  element.className = className;
+  element.append(...content);
+  return element;
+}
+
+function label(text: string): HTMLElement {
+  const element = document.createElement('p');
+  element.className = 'menu-label';
+  element.textContent = text;
+  return element;
+}
+
+interface CardOption<T> {
+  value: T;
+  title: string;
+  note?: string;
+  /** How hard, out of five, shown as dots. */
+  dots?: number;
+  /** Shown, but not open yet. */
+  isSoon?: boolean;
+}
+
+/** A labeled row of cards of which exactly one is chosen. */
+function cards<T extends string>(heading: string, options: readonly CardOption<T>[], initial: T, onChoose: (option: T) => void): HTMLElement {
+  const row = document.createElement('fieldset');
+  row.className = 'menu-cards';
   const choose = (chosen: T): void => {
-    buttons.forEach((each, index) => each.setAttribute('aria-pressed', String(options[index] === chosen)));
+    buttons.forEach((each, index) => each.setAttribute('aria-pressed', String(options[index].value === chosen)));
     onChoose(chosen);
   };
-  const buttons = options.map((option) => button(option[0].toUpperCase() + option.slice(1), () => choose(option)));
+  const buttons = options.map(({ value, title, note, dots, isSoon }) => {
+    const element = button(title, () => choose(value), isSoon ? `${note ?? ''} · soon` : note);
+    element.disabled = isSoon === true;
+    if (dots !== undefined) {
+      const meter = div('menu-dots');
+      for (let index = 0; index < 5; index += 1) {
+        const dot = document.createElement('span');
+        if (index < dots) dot.className = 'on';
+        meter.append(dot);
+      }
+      element.append(meter);
+    }
+    return element;
+  });
   choose(initial);
-  element.append(legend, ...buttons);
-  return element;
+  row.append(...buttons);
+  return div('', label(heading), row);
 }
 
 function card(heading: string, ...content: HTMLElement[]): HTMLElement {

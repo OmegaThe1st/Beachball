@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PlayerState } from '../gameplay/playerState';
 import { PlayerAnimator } from './playerAnimator';
+import { ShowcaseFrame } from './showcaseIdle';
 import { ANKLE_HEIGHT, PlayerLook, PlayerRig } from './playerRig';
 
 const FOOT_LIFTED = 0.04; // meters above standing. Lower than this, a foot never really left the sand
@@ -18,6 +19,11 @@ export class PlayerVisual {
   constructor(look: PlayerLook) {
     this.rig = new PlayerRig(look);
     this.object = this.rig.root;
+  }
+
+  /** The start screen's idle for this player, or null in the game. */
+  set showcase(frame: ShowcaseFrame | null) {
+    this.animator.showcase = frame;
   }
 
   /** @param lookAt what the head follows, in world space (the ball) */

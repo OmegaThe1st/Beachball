@@ -1,6 +1,10 @@
 import type { Camera } from 'three';
 import { createScene } from './core/scene';
 import { GameCamera } from './core/gameCamera';
+import { ShowcaseCamera } from './core/showcaseCamera';
+import { MenuShowcase } from './gameplay/menuShowcase';
+import { ShowcaseDrag } from './ui/showcaseDrag';
+import { LoadingScreen } from './ui/loadingScreen';
 import { GameClock } from './core/gameClock';
 import { startGameLoop } from './core/gameLoop';
 import { createCourt } from './world/court';
@@ -49,6 +53,7 @@ if (!container) throw new Error('Missing #app element in index.html');
 // Setup
 const { scene, renderer } = createScene(container);
 const gameCamera = new GameCamera(container.clientWidth / container.clientHeight);
+const showcaseCamera = new ShowcaseCamera(container.clientWidth / container.clientHeight);
 const clock = new GameClock();
 
 const scenery = new Scenery();
@@ -145,10 +150,13 @@ if (import.meta.env.DEV) {
     debug.view.resize(container.clientWidth / container.clientHeight);
   });
 }
-const activeCamera = (): Camera => debug?.view.activeCamera() ?? gameCamera.camera;
+const activeCamera = (): Camera => debug?.view.activeCamera() ?? (mode === null ? showcaseCamera.camera : gameCamera.camera);
 
 // The start, pause and result screens. The mode is null on the start screen, where everyone just stands ready.
 let mode: GameMode | null = null;
+// On the start screen the human's player stands in front of the camera with the ball.
+const showcase = new MenuShowcase(human, ballState);
+showcase.enter();
 const tutorialControllers = new Map([
   [human, humanCpu],
   [teammate, cpuController],
@@ -157,17 +165,35 @@ const tutorialControllers = new Map([
 ]);
 const tutorial = new Tutorial({ human, teammate, opponents: [opponent, opponentSetter], ball: ballState }, clock);
 const keyHints = new KeyHints(human, humanController);
+
 const menu = new Menu({
   start(newMode, role, difficulty, lesson) {
     setRole(human, role);
     setRole(teammate, role === 'setter' ? 'spiker' : 'setter');
     for (const controller of [opponentController, opponentSetterController]) controller.skill = CPU_SKILL[difficulty];
     switchMode(newMode);
-    if (newMode === 'tutorial') tutorial.start(lesson.index, lesson.onlyOne);
+    if (newMode === 'tutorial') tutorial.start(lesson.index, lesson.run);
   },
   quit: () => switchMode(null),
+  previewRole: (role) => (showcase.idle.role = role),
+  // The loading screen stays up a moment even though the game is ready at once, because it is part of the look. The
+  // game starts at the end of it, so nothing happens unseen, and it fades out once the game has drawn a frame or two.
+  leaveTitle: (info, go) => {
+    const shownAt = performance.now();
+    void loadingScreen.show(info).then(() => {
+      const wait = Math.max(LOADING_MIN_MS - (performance.now() - shownAt), 0);
+      window.setTimeout(() => {
+        go();
+        requestAnimationFrame(() => requestAnimationFrame(() => loadingScreen.hide()));
+      }, wait);
+    });
+  },
   skipLesson: () => tutorial.skip(),
 }, settingsRow());
+// Dragging beside the start screen turns its character.
+const showcaseDrag = new ShowcaseDrag(menu.surface, () => mode === null && menu.isTitleOpen);
+const loadingScreen = new LoadingScreen();
+const LOADING_MIN_MS = 2000; // the loading screen is shown at least this long, from when it starts to fade in
 
 /** Sound, and full screen where the browser allows it. Shown at the bottom of every menu screen. */
 function settingsRow(): HTMLElement {
@@ -213,6 +239,7 @@ function switchMode(newMode: GameMode | null): void {
   scoreboard.setVisible(mode === 'match');
   match.restart();
   habits.reset();
+  if (mode === null) showcase.enter();
 }
 
 // Resize: update the renderer and the camera's shape so nothing stretches.
@@ -221,6 +248,7 @@ window.addEventListener('resize', () => {
   const height = container.clientHeight;
   renderer.setSize(width, height);
   gameCamera.resize(width / height);
+  showcaseCamera.resize(width / height);
   debug?.view.resize(width / height);
 });
 
@@ -244,7 +272,7 @@ startGameLoop(
       }
       tutorial.update(deltaSeconds);
       if (tutorial.isFinished) {
-        if (tutorial.isFullRun) menu.markTutorialDone();
+        if (tutorial.isRun) menu.markTutorialDone();
         switchMode(null);
         menu.showTitle();
       }
@@ -303,20 +331,27 @@ startGameLoop(
     }
     separateTeammates(human, teammate, deltaSeconds);
     separateTeammates(opponent, opponentSetter, deltaSeconds);
+    if (mode === null) {
+      showcaseDrag.update(realDeltaSeconds);
+      showcase.update(deltaSeconds, showcaseDrag.turn);
+    }
     // A spiked, blocked or served ball leaves on the next frame, so the hit pause shows it on the hand and not already far away.
     if (!isHit) stepBall(ballState, deltaSeconds);
 
     for (const { state, visual } of players) {
-      visual.update(state, ballState.position, deltaSeconds);
+      const isShowcase = mode === null && state === human;
+      visual.showcase = isShowcase ? showcase.idle.frame : null;
+      visual.update(state, isShowcase ? showcase.idle.gaze : ballState.position, deltaSeconds);
       sounds.updatePlayer(state, visual.feetLanded);
     }
     sounds.updateBall(ballState);
     ballVisual.update(ballState, deltaSeconds);
     landingMarker.update(ballState, human, deltaSeconds);
-    if (mode === 'tutorial' && tutorial.lesson.hidesLanding) landingMarker.object.visible = false;
+    if (mode === null || (mode === 'tutorial' && tutorial.lesson.hidesLanding)) landingMarker.object.visible = false;
     gameCamera.focus = mode === 'tutorial' ? tutorial.focus : null;
     gameCamera.alsoShow = mode === 'tutorial' ? (tutorial.target ?? tutorial.pointer) : null;
     gameCamera.update(human, ballState, deltaSeconds);
+    if (mode === null) showcaseCamera.update(human.position);
     const showsAttack = mode !== 'tutorial' || tutorial.showsAttack;
     attackGuide.showAttack = showsAttack;
     attackGuide.showPerfectServe = mode === 'tutorial' && tutorial.lesson.wantsPerfectServe === true;

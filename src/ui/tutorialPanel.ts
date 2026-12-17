@@ -6,36 +6,37 @@ const CENTER_SECONDS = 1.1;  // real seconds the card stays a square in the midd
 const TEXT_DELAY_SECONDS = 1.8; // ...and the coach only starts talking once it has flown to the top
 
 const CSS = `
-.tutorial { position:fixed; top:12px; left:50%; transform:translate(-50%,0); z-index:5; pointer-events:none;
-  box-sizing:border-box; width:min(940px,96vw); display:flex; align-items:center; gap:12px;
-  color:#fff; font:600 15px/1.4 system-ui,sans-serif;
-  transition:top .6s ease-in-out, transform .6s ease-in-out, width .6s ease-in-out; }
+/* A tall card on the left, over the stands beside the court, so the court stays in view. Taller rather than wider. */
+.tutorial { --width:min(470px,38vw); position:fixed; top:16px; left:16px; transform:translate(0,0);
+  z-index:5; pointer-events:none; box-sizing:border-box; width:var(--width); display:flex; align-items:flex-start; gap:10px;
+  color:#f2f2f2; font:600 17px/1.45 system-ui,'Segoe UI',sans-serif;
+  transition:top .6s ease-in-out, left .6s ease-in-out, transform .6s ease-in-out, width .6s ease-in-out; }
 .tutorial[hidden] { display:none; }
 /* When the tutorial opens: a square card pops up in the middle, then flies to the top and stays there. */
-.tutorial.centered { top:50%; transform:translate(-50%,-50%); width:min(480px,92vw); align-items:flex-start;
+.tutorial.centered { --width:min(480px,92vw); top:50%; left:50%; transform:translate(-50%,-50%); align-items:flex-start;
   animation:tutorial-in .45s cubic-bezier(.2,1.4,.4,1); }
 @keyframes tutorial-in { from { opacity:0; transform:translate(-50%,-50%) scale(.6); } }
-.tutorial-coach { flex:none; width:62px; text-align:center; font-size:11px; font-weight:800; color:#ffe066;
+.tutorial-coach { flex:none; width:72px; text-align:center; font-size:11px; font-weight:800; color:#f5c542;
   text-shadow:0 1px 3px rgba(0,0,0,0.6); transition:width .6s ease-in-out; }
 .centered .tutorial-coach { width:120px; font-size:13px; }
 .tutorial-coach svg { display:block; width:100%; height:auto; filter:drop-shadow(0 4px 8px rgba(0,0,0,0.35)); }
-.tutorial-bubble { position:relative; flex:1; min-height:0; padding:9px 16px; border-radius:14px; display:grid;
-  gap:5px; align-content:start; background:rgba(16,24,40,0.96); border:1px solid rgba(255,255,255,0.1);
+.tutorial-bubble { position:relative; flex:1; min-height:0; padding:14px 18px; border-radius:14px; display:grid;
+  gap:9px; align-content:start; background:rgba(20,20,20,0.92); border:1px solid #2c2c2c;
   box-shadow:0 4px 12px rgba(0,0,0,0.25);
   transition:min-height .6s ease-in-out, padding .6s ease-in-out; }
 .centered .tutorial-bubble { min-height:250px; padding:18px 20px; gap:10px; font-size:17px; }
-.tutorial-bubble::before { content:''; position:absolute; left:-9px; top:30px; border:9px solid transparent;
-  border-left:0; border-right-color:rgba(16,24,40,0.96); }
-.tutorial-head { font-size:12px; display:flex; align-items:center; gap:10px; }
+.tutorial-bubble::before { content:''; position:absolute; left:-9px; top:28px; border:9px solid transparent;
+  border-left:0; border-right-color:rgba(20,20,20,0.92); }
+.tutorial-head { font-size:13px; display:flex; align-items:center; gap:10px; }
 .tutorial-head > :first-child { opacity:0.7; }
-.tutorial-count { padding:1px 9px; border-radius:999px; background:#ffe066; color:#101828; font-weight:800; }
+.tutorial-count { padding:1px 9px; border-radius:999px; background:#f5c542; color:#141414; font-weight:800; }
 .tutorial-speed { padding:1px 9px; border-radius:999px; background:rgba(127,227,255,0.22); color:#bff1ff; font-weight:800; }
-.tutorial-caption { font-weight:800; color:#ffe066; }
+.tutorial-caption { font-weight:800; color:#f5c542; }
 .tutorial-message { font-weight:800; color:#ff9b8a; }
 .tutorial-message.success { color:#8ef0a8; }
-.tutorial-next { font-size:12px; opacity:0.75; text-align:right; }
+.tutorial-next { font-size:13px; opacity:0.75; text-align:right; }
 .tutorial kbd { display:inline-block; min-width:1.4em; padding:0 6px; border-radius:6px; font:inherit; font-weight:800;
-  text-align:center; background:#ffe066; color:#101828; box-shadow:0 2px 0 rgba(0,0,0,0.35); }
+  text-align:center; background:#f5c542; color:#141414; box-shadow:0 2px 0 rgba(0,0,0,0.35); }
 `;
 
 // An original coach: cap, whistle, team polo. The mouth is animated while the text is typed out.
@@ -213,11 +214,11 @@ function sizeOf({ full, key }: { full: string; key: HTMLElement | null }): numbe
 }
 
 /** What Space does now, if anything. */
-function nextHint({ pages, isReading, isHolding, isFullRun, lessonIndex }: Tutorial): string | null {
+function nextHint({ pages, isReading, isHolding, nextLessonIndex }: Tutorial): string | null {
   if (pages !== null) return '[Space] next';
   if (isReading) return '[Space] ready';
   if (!isHolding) return null;
-  return isFullRun && lessonIndex + 1 < LESSONS.length ? '[Space] next lesson' : '[Space] finish';
+  return nextLessonIndex >= 0 ? '[Space] next lesson' : '[Space] finish';
 }
 
 function pill(className: string, text: string): HTMLElement {

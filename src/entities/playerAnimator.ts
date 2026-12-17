@@ -16,6 +16,7 @@ import { AIR_SECONDS, aimOf, secondsSinceTakeoff } from '../gameplay/spike';
 import { airSeconds, loadPower } from '../gameplay/block';
 import { Footwork, Stance, USUAL_STANCE, groundShare } from './footwork';
 import { Keyframe, sampleKeyframes } from './keyframes';
+import { ShowcaseFrame } from './showcaseIdle';
 import { LEFT, RIGHT, RigPose, SIDES, STANDING_PELVIS_HEIGHT, createRigPose, toHandSpace } from './playerRig';
 
 // Standing ready: knees bent, weight forward, hands in front at waist height.
@@ -218,6 +219,7 @@ const HEAD_TURN_RATE = 12;    // per second
 const HEAD_MAX_YAW = 1.2;     // radians away from the body...
 const HEAD_GIVE_UP_YAW = 1.9; // ...and if the ball is further around than this, stop looking for it
 const HEAD_HEIGHT = 1.6;
+const SHOWCASE_HIP_SHARE = 0.35; // of the start screen's chest turn that the hips follow
 
 // Reused every frame.
 const UP = new THREE.Vector3(0, 1, 0);
@@ -286,6 +288,8 @@ export class PlayerAnimator {
   private breathTime = 0;
   private headYaw = 0;     // relative to the body's facing
   private headPitch = 0;
+  /** The start screen's idle, which poses the whole body over everything else, or null in the game. */
+  showcase: ShowcaseFrame | null = null;
 
   // Which way the body tips on the ground plane (length = radians), and how fast that is changing.
   private readonly lean = new THREE.Vector3();
@@ -478,7 +482,23 @@ export class PlayerAnimator {
       pose.elbowsUp[index] = Math.max(isHitting ? spikePose('elbowUp') * spike : 0, this.cheer.elbowsUp * this.cheerAmount);
     }
 
+    this.applyShowcase(yaw);
     this.updateHead(state, lookAt, deltaSeconds);
+  }
+
+  /** The start screen's idle: stance, chest and hands from the frame, the feet stay where the footwork put them. */
+  private applyShowcase(yaw: number): void {
+    const { pose, showcase: frame } = this;
+    if (frame === null) return;
+    const breath = Math.sin(2 * Math.PI * BREATH.perSecond * this.breathTime) * BREATH.height;
+    pose.pelvis.set(0, STANDING_PELVIS_HEIGHT - frame.drop + breath, 0).add(frame.pelvisShift);
+    setTiltedYaw(pose.pelvisRotation, tilt.set(0, 0, 0), yaw + SHOWCASE_HIP_SHARE * frame.twist);
+    const forward = forwardOf(yaw);
+    tilt.set(forward.x, 0, forward.z).multiplyScalar(frame.tilt);
+    setTiltedYaw(pose.chestRotation, tilt, yaw + frame.twist);
+    for (const index of [LEFT, RIGHT]) toHandSpace(pose, frame.hands[index], pose.hands[index]);
+    pose.elbowsForward = frame.elbowsForward;
+    pose.elbowsUp[LEFT] = pose.elbowsUp[RIGHT] = 0;
   }
 
   /** Puts a foot out toward a ball that is far off-center. Returns how many meters beyond the usual reach it is. */

@@ -26,7 +26,7 @@ export class KeyHints {
   ) {
     this.element.style.cssText =
       'position:fixed;left:20px;bottom:20px;pointer-events:none;display:none;padding:10px 12px;border-radius:14px;' +
-      'background:rgba(16,24,40,0.6);color:#fff;font:600 13px/1 system-ui,sans-serif;';
+      'background:rgba(20,20,20,0.72);border:1px solid #2c2c2c;color:#f2f2f2;font:600 13px/1 system-ui,sans-serif;';
     document.body.appendChild(this.element);
   }
 
@@ -51,7 +51,7 @@ export class KeyHints {
         const row = document.createElement('div');
         const cap = document.createElement('span');
         cap.textContent = key;
-        cap.style.cssText = 'display:inline-block;width:52px;color:#ffe066;font-weight:800;';
+        cap.style.cssText = 'display:inline-block;width:52px;color:#f5c542;font-weight:800;';
         row.append(cap, label);
         return row;
       }),

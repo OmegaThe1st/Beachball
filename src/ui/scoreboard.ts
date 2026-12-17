@@ -22,7 +22,7 @@ export class Scoreboard {
       'position:fixed;left:50%;top:16px;transform:translateX(-50%);pointer-events:none;display:none;transition:opacity 0.25s;' +
       'text-align:center;color:#fff;font:800 20px/1 system-ui,sans-serif;';
     this.score.style.cssText =
-      'display:inline-flex;overflow:hidden;border-radius:14px;background:rgba(16,24,40,0.78);' +
+      'display:inline-flex;overflow:hidden;border-radius:10px;background:rgba(20,20,20,0.88);border:1px solid #2c2c2c;' +
       'box-shadow:0 4px 14px rgba(0,0,0,0.25);';
     this.result.style.cssText =
       'margin-top:12px;font-size:28px;text-shadow:0 2px 0 rgba(0,0,0,0.45),0 0 8px rgba(0,0,0,0.35);';
