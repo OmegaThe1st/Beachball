@@ -7,6 +7,7 @@ import { ShowcaseDrag } from './ui/showcaseDrag';
 import { LoadingScreen } from './ui/loadingScreen';
 import { OnlineGuest, OnlineHost, OnlineSession } from './net/online';
 import { GuestGame, HostGame } from './net/onlineGame';
+import { watchPlayerCount } from './net/presence';
 import type { LobbyView } from './ui/onlinePanel';
 import { GameClock } from './core/gameClock';
 import { startGameLoop } from './core/gameLoop';
@@ -131,6 +132,11 @@ function showContact(player: PlayerState, contact: ContactEvent): void {
   contactEffects.kickSand(player.position, contact.quality);
 }
 
+function showDiveLanding(player: PlayerState): void {
+  contactEffects.kickSand(player.position, 1);
+  sounds.diveLanding(player);
+}
+
 const input = new KeyboardInput();
 const humanController = new HumanController(human, input, ballState);
 const cpuController = new CpuController(teammate, ballState, [opponent, opponentSetter]);
@@ -187,28 +193,47 @@ function lobbyView(): LobbyView | null {
   return { mode: session.mode, code: session.code, seats: session.seats, isHost: false, canStart: false };
 }
 
-function closeSession(): void {
-  session?.close();
+/** Leaves the party for good, or gives up on one that is still connecting. The end of a match never does this. */
+function closeSession(why?: string): void {
+  if (session?.isHost) session.close(why);
+  else session?.close();
   session = null;
   hostGame = guestGame = null;
   guestStart = null;
   menu.isOnlineGuest = false;
+  menu.showLobby(null); // its code is no longer good
 }
 
 /** The party ended: back to the start screen, with the reason. */
 function leaveOnline(message: string): void {
   const wasPlaying = mode === 'online';
-  closeSession();
+  closeSession(message); // a host tells the other guests why
   if (wasPlaying) {
     switchMode(null);
     menu.showTitle();
   }
-  menu.showLobby(null);
   menu.showOnlineStatus(message, true);
+}
+
+/** Leaves the match for the start screen, where the party still is. */
+function backToLobby(message: string): void {
+  switchMode(null);
+  menu.showTitle();
+  menu.showLobby(lobbyView());
+  menu.showOnlineStatus(message);
+}
+
+/** Someone ended the match for everyone. The party stays together. */
+function endOnlineMatch(message: string): void {
+  if (session?.isHost) session.endMatch(message);
+  if (mode === 'online' && !match.isOver) backToLobby(message);
+  else if (mode === null) menu.showOnlineStatus(message);
+  // Otherwise the result is on screen: it stays until this player has read it.
 }
 
 const menu = new Menu({
   start(newMode, role, difficulty, lesson) {
+    if (newMode === 'online' && !session?.isStarted) return false;
     setRole(human, role);
     setRole(teammate, role === 'setter' ? 'spiker' : 'setter');
     for (const controller of [opponentController, opponentSetterController]) controller.skill = CPU_SKILL[difficulty];
@@ -219,8 +244,15 @@ const menu = new Menu({
     }
     switchMode(newMode);
     if (newMode === 'tutorial') tutorial.start(lesson.index, lesson.run);
+    return true;
   },
-  quit: () => switchMode(null),
+  quit() {
+    if (mode === 'online' && session) {
+      if (session.isHost) session.endMatch('The host went back to the lobby.');
+      else if (!match.isOver) session.quitMatch(); // after the match nobody has to wait for this player
+      backToLobby('');
+    } else switchMode(null);
+  },
   previewRole: (role) => {
     showcase.idle.role = role;
     pickedRole = role;
@@ -232,7 +264,7 @@ const menu = new Menu({
     session = host;
     host.onChange = () => menu.showLobby(lobbyView());
     host.onError = (message) => leaveOnline(message);
-    host.onGuestLeft = () => leaveOnline('A player left the game.');
+    host.onGuestGone = endOnlineMatch;
   },
   joinParty(_onlineMode, code) {
     closeSession();
@@ -240,6 +272,7 @@ const menu = new Menu({
     session = guest;
     guest.onChange = () => menu.showLobby(lobbyView());
     guest.onLeft = (message) => leaveOnline(message);
+    guest.onEnd = endOnlineMatch;
     guest.onStart = (you, roles) => {
       guestStart = { you, roles };
       menu.isOnlineGuest = true;
@@ -248,9 +281,12 @@ const menu = new Menu({
   },
   leaveParty: () => closeSession(),
   startParty() {
-    if (!session?.isHost || !session.isFull) return;
-    session.start();
-    menu.startOnline();
+    if (!session?.isHost) return;
+    if (session.start()) menu.startOnline();
+    else if (mode === 'online') {
+      session.endMatch('The host went back to the lobby.');
+      backToLobby('Someone left the party. Send the code to a friend to play on.');
+    }
   },
   // The loading screen stays up a moment even though the game is ready at once, because it is part of the look. The
   // game starts at the end of it, so nothing happens unseen, and it fades out once the game has drawn a frame or two.
@@ -266,6 +302,7 @@ const menu = new Menu({
   },
   skipLesson: () => tutorial.skip(),
 }, settingsRow());
+watchPlayerCount((online) => menu.showPlayerCount(online));
 // Dragging beside the start screen turns its character.
 const showcaseDrag = new ShowcaseDrag(menu.surface, () => mode === null && menu.isTitleOpen);
 const loadingScreen = new LoadingScreen();
@@ -309,10 +346,14 @@ function switchMode(newMode: GameMode | null): void {
       controller.setTempo = 'slow';
     }
   }
-  if (mode === 'online' && newMode !== 'online') closeSession();
+  // The party stays when a match ends. Each match gets its own sender or receiver, because the players may be others.
+  hostGame = guestGame = null;
+  if (mode === 'online' && newMode !== 'online') {
+    for (const { state } of players) state.commands.allowance = 0; // only for presses that came over the internet
+  }
   if (newMode === 'online' && session) {
-    if (session.isHost) hostGame ??= new HostGame(session, [human, teammate, opponent, opponentSetter], ballState, match);
-    else if (guestStart) guestGame ??= new GuestGame(session, [human, teammate, opponent, opponentSetter], guestStart.you, ballState, match);
+    if (session.isHost) hostGame = new HostGame(session, [human, teammate, opponent, opponentSetter], ballState, match);
+    else if (guestStart) guestGame = new GuestGame(session, [human, teammate, opponent, opponentSetter], guestStart.you, ballState, match);
   }
   mode = newMode;
   attackGuide.showTutorialTiming = mode === 'tutorial';
@@ -342,7 +383,7 @@ startGameLoop(
     if (isStopped) return;
     const deltaSeconds = clock.tick(realDeltaSeconds); // game time: everything below uses this
     // A guest does not play the game itself: it shows the host's, and sends its own player's commands.
-    guestGame?.update(realDeltaSeconds, showContact);
+    guestGame?.update(realDeltaSeconds, showContact, showDiveLanding);
 
     // Order matters: controllers write commands, then players act on them, then the ball moves,
     // and the visuals copy the result.
@@ -371,7 +412,6 @@ startGameLoop(
         createMatchSummary(stats, human, [human, teammate], [opponent, opponentSetter]),
       );
     }
-    if (guestGame && !match.isOver) menu.closeResult(); // the host started a rematch
     if (mode === 'tutorial') {
       // The lesson says which players the CPU runs right now, to feed balls or to show something. The others wait.
       const acting = tutorial.cpuPlayers;
@@ -398,7 +438,7 @@ startGameLoop(
       }
     } else if (guestGame) {
       humanController.update();
-      guestGame.sendInput(human);
+      guestGame.sendInput(human, humanController.isSteering);
     } else if (hostGame) {
       humanController.update();
       const others = [[teammate, cpuController], [opponent, opponentController], [opponentSetter, opponentSetterController]] as const;
@@ -423,10 +463,7 @@ startGameLoop(
       }
       if (contact && ['spike', 'tip', 'serve', 'block'].includes(contact.kind)) isHit = true;
       updatePlayerMovement(state, deltaSeconds);
-      if (isLandingDive(state, deltaSeconds)) {
-        contactEffects.kickSand(state.position, 1);
-        sounds.diveLanding(state);
-      }
+      if (isLandingDive(state, deltaSeconds)) showDiveLanding(state);
       updatePlayerFacing(state, ballState, deltaSeconds);
     }
     if (!guestGame) {
@@ -480,4 +517,5 @@ startGameLoop(
     input.endFrame(); // clear "just pressed / just released" for the next frame
   },
   () => renderer.render(scene, activeCamera()),
+  () => mode === 'online', // the others play on, and for them the host's tab is the game
 );

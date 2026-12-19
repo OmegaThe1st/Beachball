@@ -26,6 +26,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+        env:
+          # The address of the player count server (server/presence). Not set: the game shows no count.
+          VITE_PRESENCE_URL: ${{ vars.PRESENCE_URL }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

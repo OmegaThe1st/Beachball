@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PlayerCommands } from '../gameplay/commands';
+import { BallReturn } from '../gameplay/ballReturn';
 import { MatchStats } from '../gameplay/matchStats';
 
 /**
@@ -16,10 +17,10 @@ import { MatchStats } from '../gameplay/matchStats';
 
 export type Encoded = null | boolean | number | string | Encoded[] | { [key: string]: Encoded };
 
-/** Fields that are never sent. */
-const SKIPPED = new Set(['commands', 'stats']);
+/** Fields that are never sent: each machine has its own, or only the host needs them. */
+const SKIPPED = new Set(['commands', 'stats', 'teams', 'touches', 'ball']);
 
-const round = (value: number): number => Math.round(value * 1e4) / 1e4;
+const round = (value: number): number => Math.round(value * 1e3) / 1e3;
 
 export class SnapshotEncoder {
   private readonly ids = new WeakMap<object, number>();
@@ -48,7 +49,8 @@ export class SnapshotEncoder {
     if (id === undefined) this.ids.set(value, (id = this.nextId++));
     if (this.seen.has(id)) return { $s: id };
     this.seen.add(id);
-    return { $o: id, f: this.fields(value) };
+    // A guest only has to know that the ball is being brought back, not how.
+    return { $o: id, f: value instanceof BallReturn ? {} : this.fields(value) };
   }
 
   /** The fields of an object, by name. */

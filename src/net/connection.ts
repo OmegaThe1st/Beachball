@@ -6,13 +6,18 @@ import Peer, { DataConnection } from 'peerjs';
  */
 
 /** Keeps our codes apart from other apps on the same public server, and old versions of the game from new ones. */
-const PREFIX = 'beachball-v1-';
+const PREFIX = 'beachball-v2-';
 // No 0/O or 1/I, which are easy to mix up when a code is read out.
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 5;
 const PING_MS = 1000;
 /** Without any message for this long, the other side is gone. */
 const SILENT_MS = 8000;
+/** Getting a code or joining a party takes a few seconds at most. Some networks never answer at all. */
+export const CONNECT_TIMEOUT_MS = 15000;
+const RECONNECT_MS = 2000;
+/** With this many bytes still waiting to go out, sending more would only make the other side fall further behind. */
+const CONGESTED_BYTES = 16000;
 
 export function makePartyCode(): string {
   let code = '';
@@ -27,14 +32,19 @@ export function cleanPartyCode(text: string): string {
 
 export const isPartyCode = (code: string): boolean => code.length === CODE_LENGTH;
 
+export const NO_SERVER = 'Could not reach the connection server. This network may be blocking it.';
+export const NO_ANSWER = 'The host did not answer. Check that their party is still open.';
+const BLOCKED = 'Found the party, but could not connect to the host. One of your networks may be blocking direct connections.';
+
 /** Errors in words a player understands. */
 function describe(error: unknown): string {
   const type = (error as { type?: string } | null)?.type;
   if (type === 'peer-unavailable') return 'No party with that code. Check the code and try again.';
   if (type === 'unavailable-id') return 'That code is taken. Try hosting again.';
   if (type === 'network' || type === 'server-error' || type === 'socket-error' || type === 'socket-closed') {
-    return 'Cannot reach the connection server. Check your internet connection.';
+    return NO_SERVER;
   }
+  if (type === 'negotiation-failed') return BLOCKED;
   if (type === 'browser-incompatible') return 'This browser cannot play online.';
   return 'The connection failed. Try again.';
 }
@@ -68,6 +78,11 @@ export class Link {
       if (performance.now() - this.lastHeard > SILENT_MS) this.close();
       else this.sendRaw({ t: '_ping', at: performance.now() });
     }, PING_MS);
+  }
+
+  /** The connection cannot keep up with what is being sent. */
+  get isCongested(): boolean {
+    return (this.connection.dataChannel?.bufferedAmount ?? 0) > CONGESTED_BYTES;
   }
 
   send(message: object): void {
@@ -113,6 +128,12 @@ export class HostPeer {
         this.onError(message);
       });
     });
+    // Without the server nobody new can find the party, so a lost connection to it is made again.
+    this.peer.on('disconnected', () => {
+      window.setTimeout(() => {
+        if (isOpen && !this.peer.destroyed && this.peer.disconnected) this.peer.reconnect();
+      }, RECONNECT_MS);
+    });
     this.peer.on('connection', (connection) => {
       connection.on('open', () => {
         const link = new Link(connection);
@@ -133,7 +154,16 @@ export class HostPeer {
 
 /** A guest's end: one link to the host of a party code. */
 export class GuestPeer {
-  private readonly peer = new Peer({ debug: 0 });
+  // With a name of its own: without one PeerJS asks the server for it first, and cannot be stopped while it waits.
+  private readonly peer = new Peer(`${PREFIX}guest-${Math.random().toString(36).slice(2, 12)}`, { debug: 0 });
+  private connection: DataConnection | null = null;
+
+  /** What it is still waiting for, in words, for when that takes too long. */
+  get stuckAt(): string {
+    if (this.connection === null) return NO_SERVER;
+    const hasAnswer = Boolean(this.connection.peerConnection?.remoteDescription);
+    return hasAnswer && !this.connection.open ? BLOCKED : NO_ANSWER;
+  }
 
   /** Resolves with the link once it is open. */
   readonly link: Promise<Link>;
@@ -142,7 +172,7 @@ export class GuestPeer {
     this.link = new Promise((resolve, reject) => {
       this.peer.on('error', (error) => reject(new Error(describe(error))));
       this.peer.on('open', () => {
-        const connection = this.peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
+        const connection = this.connection = this.peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
         connection.on('open', () => resolve(new Link(connection)));
         connection.on('error', (error) => reject(new Error(describe(error))));
       });

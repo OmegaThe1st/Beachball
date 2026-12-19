@@ -27,6 +27,9 @@ const DEFENSE_BINDINGS: Record<string, ActionCommand> = { Space: 'receive', KeyL
 
 /** Turns the keyboard into commands for one player. A CPU controller would write to the same commands. */
 export class HumanController {
+  /** A movement key is held: the direction is the person's own, not the automatic way back after a point. */
+  isSteering = false;
+
   constructor(
     private readonly player: PlayerState,
     private readonly input: KeyboardInput,
@@ -42,7 +45,7 @@ export class HumanController {
     commands.moveX = held('KeyD') - held('KeyA');
     commands.moveZ = held('KeyS') - held('KeyW');
     // Between rallies the player joins the celebration and walks back, unless a key says to go somewhere else.
-    const isSteering = commands.moveX !== 0 || commands.moveZ !== 0;
+    const isSteering = (this.isSteering = commands.moveX !== 0 || commands.moveZ !== 0);
     if (player.celebration && !isSteering) steerCelebration(player);
     if (player.walkBack) steerWalkBack(player, isSteering);
 

@@ -40,6 +40,14 @@ export const ONLINE_CSS = `
 .online-seat.is-you span:last-child { color:var(--gold); }
 .online-seat.is-waiting span:last-child { animation:online-wait 1.2s ease-in-out infinite; }
 @keyframes online-wait { 50% { opacity:0.35; } }
+.online-count { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:700; color:#f2f2f2; font-variant-numeric:tabular-nums; }
+.online-count[hidden], .online-attempt[hidden], .online-attempt button[hidden] { display:none; }
+.online-count i { width:8px; height:8px; border-radius:50%; background:var(--gold); box-shadow:0 0 0 3px var(--gold-soft); }
+.online-count.is-unknown { color:var(--muted); font-weight:500; }
+.online-count.is-unknown i { background:none; border:1.5px solid var(--muted); box-sizing:border-box; box-shadow:none; }
+.online-attempt { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.menu .online-attempt button { flex:none; padding:8px 14px; font-size:13px; }
+.menu .online-join input:disabled { opacity:0.45; }
 .online-status { margin:0; font-size:13px; font-weight:500; color:var(--muted); }
 .online-status.is-error { color:#ff9b8a; }
 `;
@@ -56,6 +64,14 @@ export class OnlinePanel {
   private readonly lobby = document.createElement('div');
   private readonly status = document.createElement('p');
   private readonly codeInput = document.createElement('input');
+  private readonly count = document.createElement('div');
+  /** The line about an attempt to host or join, with Cancel while it goes on and Retry after it failed. */
+  private readonly attemptRow = document.createElement('div');
+  private readonly cancelButton = document.createElement('button');
+  private readonly retryButton = document.createElement('button');
+  /** What Retry does again, or null if the last thing that happened was not an attempt. */
+  private attempt: (() => void) | null = null;
+  private isBusy = false;
 
   constructor(private readonly actions: OnlineActions) {
     this.element.className = 'online';
@@ -64,8 +80,7 @@ export class OnlinePanel {
     hostButton.textContent = 'Host a party';
     hostButton.append(small('Get a code to send to your friends'));
     hostButton.addEventListener('click', () => {
-      this.showStatus('Getting a party code…');
-      this.actions.host();
+      this.begin('Getting a party code…', () => this.actions.host());
     });
     const or = document.createElement('div');
     or.className = 'online-or';
@@ -80,8 +95,7 @@ export class OnlinePanel {
         this.showStatus('A party code has 5 letters and numbers.', true);
         return;
       }
-      this.showStatus('Joining…');
-      this.actions.join(code);
+      this.begin('Joining…', () => this.actions.join(code));
     };
     this.codeInput.addEventListener('keydown', (event) => {
       if (event.code === 'Enter') join();
@@ -96,12 +110,27 @@ export class OnlinePanel {
     this.outside.append(hostButton, or, joinRow);
     this.lobby.className = 'online';
     this.status.className = 'online-status';
-    this.element.append(this.outside, this.lobby, this.status);
+    this.cancelButton.textContent = 'Cancel';
+    this.cancelButton.addEventListener('click', () => {
+      this.actions.leave();
+      this.attempt = null;
+      this.showStatus('');
+    });
+    this.retryButton.textContent = 'Retry';
+    this.retryButton.addEventListener('click', () => this.attempt?.());
+    this.attemptRow.className = 'online-attempt';
+    this.attemptRow.append(this.status, this.cancelButton, this.retryButton);
+    this.count.className = 'online-count';
+    this.count.hidden = true;
+    this.element.append(this.count, this.outside, this.lobby, this.attemptRow);
     this.show(null);
+    this.showStatus('');
   }
 
   /** The lobby, or null for the host and join buttons. */
   show(view: LobbyView | null): void {
+    this.setBusy(false);
+    if (view !== null) this.attempt = null;
     this.outside.hidden = view !== null;
     this.lobby.hidden = view === null;
     if (view === null) return;
@@ -135,9 +164,12 @@ export class OnlinePanel {
       teams.append(team);
     });
     const leave = document.createElement('button');
-    leave.textContent = 'Leave party';
+    leave.textContent = view.isHost ? 'Disband party' : 'Leave party';
     leave.className = 'menu-plain';
-    leave.addEventListener('click', () => this.actions.leave());
+    leave.addEventListener('click', () => {
+      this.actions.leave();
+      this.showStatus('');
+    });
     const children: HTMLElement[] = [codeBox, teams];
     if (view.isHost) {
       const start = document.createElement('button');
@@ -158,6 +190,34 @@ export class OnlinePanel {
     this.status.textContent = text;
     this.status.classList.toggle('is-error', isError);
     this.status.hidden = text === '';
+    if (isError) this.setBusy(false);
+    this.retryButton.hidden = !isError || this.attempt === null;
+    this.attemptRow.hidden = text === '';
+  }
+
+  /** The number from the server, or null while there is none. Never called if the game was built without a server. */
+  showPlayerCount(online: number | null): void {
+    const text = online === null ? 'Player count unavailable' : `${online.toLocaleString('en')} ${online === 1 ? 'Player' : 'Players'} Online`;
+    this.count.hidden = false;
+    this.count.classList.toggle('is-unknown', online === null);
+    this.count.replaceChildren(document.createElement('i'), text);
+  }
+
+  /** One attempt at a time: until it works, fails or is cancelled, only Cancel can be pressed here. */
+  private begin(text: string, run: () => void): void {
+    if (this.isBusy) return;
+    run(); // first, because it closes whatever was there before
+    this.attempt = () => this.begin(text, run);
+    this.showStatus(text);
+    this.setBusy(true);
+    this.cancelButton.focus();
+  }
+
+  private setBusy(isBusy: boolean): void {
+    this.isBusy = isBusy;
+    this.cancelButton.hidden = !isBusy;
+    this.codeInput.disabled = isBusy;
+    for (const button of this.outside.querySelectorAll('button')) button.disabled = isBusy;
   }
 }
 

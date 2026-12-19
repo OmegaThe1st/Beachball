@@ -19,7 +19,8 @@ export interface LessonChoice {
 }
 
 interface MenuActions {
-  start(mode: GameMode, role: PlayerRole, difficulty: Difficulty, lesson: LessonChoice): void;
+  /** False if it cannot start after all, because the online party ended in the meantime. */
+  start(mode: GameMode, role: PlayerRole, difficulty: Difficulty, lesson: LessonChoice): boolean;
   quit(): void;
   skipLesson(): void;
   /**
@@ -49,7 +50,7 @@ const CSS = `
   position:fixed; inset:0; z-index:10; display:flex; align-items:center; justify-content:center;
   background:rgba(8,8,8,0.55); color:#f2f2f2; font:600 15px/1.3 system-ui,'Segoe UI',sans-serif; }
 .menu[hidden] { display:none; }
-.menu-card { box-sizing:border-box; width:360px; max-width:92vw; padding:28px; border-radius:16px; display:grid; gap:10px;
+.menu-card { box-sizing:border-box; width:360px; max-width:92vw; max-height:calc(100vh - 24px); overflow:auto; padding:28px; border-radius:16px; display:grid; gap:10px;
   background:var(--panel); border:1px solid var(--line); box-shadow:0 18px 50px rgba(0,0,0,0.5); }
 .menu h1 { margin:0 0 8px; font-size:30px; font-weight:800; letter-spacing:-0.02em; text-align:center; }
 .menu button { font:inherit; color:inherit; border:1px solid var(--line); border-radius:10px; padding:12px 16px;
@@ -66,6 +67,20 @@ const CSS = `
 .menu-badge { display:inline-block; margin-left:6px; padding:1px 6px; border:1px solid var(--gold); border-radius:4px;
   font-size:10px; font-weight:800; letter-spacing:0.06em; color:var(--gold); vertical-align:middle; }
 
+/* Scrollbars: the browser's own, so the wheel, trackpads and dragging work as always, drawn like the rest. Barely there
+   until the pointer is over the panel, gold while it is used. The color is a variable because a scrollbar's own colors
+   cannot fade, but a variable on its panel can. */
+@property --thumb { syntax:'<color>'; inherits:true; initial-value:transparent; }
+.menu-card { --thumb:#2c2c2c; transition:--thumb .25s; }
+.menu-card:hover { --thumb:#4d4d4d; }
+.menu-card::-webkit-scrollbar { width:14px; height:14px; }
+.menu-card::-webkit-scrollbar-track, .menu-card::-webkit-scrollbar-corner { background:transparent; }
+.menu-card::-webkit-scrollbar-thumb { min-height:48px; border:4px solid transparent; border-radius:7px;
+  background:var(--thumb) padding-box; }
+.menu-card::-webkit-scrollbar-thumb:hover { background-color:#c79f35; }
+.menu-card::-webkit-scrollbar-thumb:active { background-color:var(--gold); }
+@supports not selector(::-webkit-scrollbar) { .menu-card { scrollbar-width:thin; scrollbar-color:var(--thumb) transparent; } }
+
 /* The start screen. */
 .menu:has(.menu-home) { justify-content:flex-start; align-items:stretch;
   background:linear-gradient(90deg, rgba(8,8,8,0.6), rgba(8,8,8,0.25) 640px, rgba(8,8,8,0) 75%); }
@@ -76,7 +91,7 @@ const CSS = `
 .menu.is-leaving { pointer-events:none; background:transparent; transition:background .45s; }
 .menu.is-leaving .menu-home { transform:translateX(-100%); opacity:0;
   transition:transform .45s cubic-bezier(.5,0,.75,0), opacity .45s; }
-.menu-card.menu-home { cursor:auto; touch-action:auto;  width:min(600px,100vw); max-width:none; height:100%; overflow:auto; display:flex; flex-direction:column;
+.menu-card.menu-home { cursor:auto; touch-action:auto;  width:min(600px,100vw); max-width:none; height:100%; max-height:none; display:flex; flex-direction:column;
   gap:22px; padding:34px 44px; border:0; border-right:1px solid var(--line); border-radius:0; background:rgba(20,20,20,0.96); }
 .menu-brand { display:flex; align-items:center; gap:9px; font-size:19px; font-weight:800; color:var(--gold); }
 .menu-brand i { width:22px; height:22px; border-radius:50%; border:2.5px solid var(--gold); box-sizing:border-box;
@@ -149,6 +164,9 @@ export class Menu {
   /** What the Mode cards say: against the CPU, or online. */
   private playMode: 'cpu' | OnlineMode = 'cpu';
   private readonly onlinePanel: OnlinePanel;
+  private readonly modeCards: HTMLElement;
+  /** The party this player is in. It stays while they look around the menu or play something else. */
+  private party: LobbyView | null = null;
   /** Online, and someone else hosts: only the host can start a rematch. */
   isOnlineGuest = false;
   private readonly againButton: HTMLButtonElement;
@@ -171,10 +189,7 @@ export class Menu {
     this.onlinePanel = new OnlinePanel({
       host: () => this.actions.hostParty(this.playMode as OnlineMode),
       join: (code) => this.actions.joinParty(this.playMode as OnlineMode, code),
-      leave: () => {
-        this.actions.leaveParty();
-        this.showLobby(null);
-      },
+      leave: () => this.actions.leaveParty(),
       start: () => this.actions.startParty(),
     });
     const modes = cards('Mode', [
@@ -182,14 +197,15 @@ export class Menu {
       { value: '1v1' as const, title: '1v1', note: 'Online, CPU teammates' },
       { value: '2v2' as const, title: '2v2', note: 'Online, 4 players' },
     ], this.playMode, (playMode) => {
-      if (playMode !== this.playMode && this.playMode !== 'cpu') {
-        this.actions.leaveParty();
-        this.showLobby(null);
+      if (playMode !== this.playMode && this.playMode !== 'cpu' && this.party === null) {
+        this.actions.leaveParty(); // stops an attempt to host or join. A party stays
+        this.showOnlineStatus('');
       }
       this.playMode = playMode;
       cpuPart.hidden = playMode !== 'cpu';
       this.onlinePanel.element.hidden = playMode === 'cpu';
     });
+    this.modeCards = modes;
     const roles = cards('Your role', [
       { value: 'setter' as const, title: 'Setter', note: 'Sets up the attack' },
       { value: 'spiker' as const, title: 'Spiker', note: 'Jumps and hits' },
@@ -204,7 +220,7 @@ export class Menu {
     })), this.difficulty, (difficulty) => (this.difficulty = difficulty));
     const play = button('Play vs CPU', () => this.start('match'), 'One set, first to 11');
     play.className = 'primary menu-big';
-    const friends = button('Play with friends', () => modes.querySelector<HTMLButtonElement>('button:nth-of-type(2)')?.click(), 'Online, 1v1 or 2v2');
+    const friends = button('Play with friends', () => this.modeCard(this.party?.mode ?? '1v1').click(), 'Online, 1v1 or 2v2');
     friends.className = 'menu-big';
     const actionRow = div('menu-actions', play, friends);
     cpuPart.className = 'menu-pane';
@@ -294,7 +310,7 @@ export class Menu {
       this.skipButton,
       button('Main menu', () => this.quit()),
     );
-    const again = button('Play again', () => this.start(this.mode));
+    const again = button('Play again', () => (this.mode === 'online' ? this.actions.startParty() : this.start(this.mode)));
     again.className = 'primary';
     this.againButton = again;
     this.result = card('', this.resultDetails, again, button('Main menu', () => this.quit()));
@@ -320,7 +336,20 @@ export class Menu {
 
   /** The online lobby, or null for the buttons to host or join one. */
   showLobby(view: LobbyView | null): void {
+    this.party = view;
     this.onlinePanel.show(view);
+    // A party is for one kind of match, so the other card waits until it is over.
+    for (const mode of ['1v1', '2v2'] as const) this.modeCard(mode).disabled = view !== null && view.mode !== mode;
+    if (view && this.playMode !== 'cpu') this.modeCard(view.mode).click();
+  }
+
+  private modeCard(mode: OnlineMode): HTMLButtonElement {
+    return this.modeCards.querySelectorAll('button')[mode === '1v1' ? 1 : 2];
+  }
+
+  /** How many people have the game open, or null while that is not known. */
+  showPlayerCount(online: number | null): void {
+    this.onlinePanel.showPlayerCount(online);
   }
 
   /** A line under the online buttons: what is happening, or what went wrong. */
@@ -330,12 +359,10 @@ export class Menu {
 
   /** The host started the online match: off to the game, the same way as Play. */
   startOnline(): void {
+    // After the match this player comes back to the party, wherever in the menu the start found them.
+    if (this.party) this.modeCard(this.party.mode).click();
+    this.showTab('play');
     this.start('online');
-  }
-
-  /** Closes the result screen, when the host of an online game starts a rematch. */
-  closeResult(): void {
-    if (this.isOpen && this.result.isConnected) this.close();
   }
 
   /** The end of a match. `text` says who won, `details` is shown below it. */
@@ -398,13 +425,16 @@ export class Menu {
   }
 
   private start(mode: GameMode): void {
-    if (this.isLeaving) return;
+    if (this.isLeaving) {
+      if (mode === 'online') this.mode = mode; // the host started while this player was on the way to another game
+      return;
+    }
     this.mode = mode;
     const go = (): void => {
       this.isLeaving = false;
       this.element.classList.remove('is-leaving');
-      this.actions.start(mode, this.role, this.difficulty, this.lesson);
-      this.close();
+      if (this.actions.start(this.mode, this.role, this.difficulty, this.lesson)) this.close();
+      else this.showTitle();
     };
     if (!this.isTitleOpen) {
       go(); // Restart and Play again go straight back in
