@@ -1,20 +1,23 @@
 import Peer, { DataConnection } from 'peerjs';
+import { relayServers } from './relay';
 
 /**
  * Direct browser-to-browser links (WebRTC through PeerJS). PeerJS's free public server only introduces the two
- * browsers; the game itself then goes straight between them. A party code is the host's address on that server.
+ * browsers; the game itself then goes straight between them, or through our relay (`relay.ts`) when a network
+ * does not allow that. A party code is the host's address on that server.
  */
 
 /** Keeps our codes apart from other apps on the same public server, and old versions of the game from new ones. */
-const PREFIX = 'beachball-v2-';
+const PREFIX = 'beachball-v3-';
 // No 0/O or 1/I, which are easy to mix up when a code is read out.
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 5;
 const PING_MS = 1000;
 /** Without any message for this long, the other side is gone. */
 const SILENT_MS = 8000;
-/** Getting a code or joining a party takes a few seconds at most. Some networks never answer at all. */
-export const CONNECT_TIMEOUT_MS = 15000;
+/** Getting a code or joining a party takes a few seconds at most, a bit more through the relay. Some networks never
+ * answer at all. */
+export const CONNECT_TIMEOUT_MS = 20000;
 const RECONNECT_MS = 2000;
 /** With this many bytes still waiting to go out, sending more would only make the other side fall further behind. */
 const CONGESTED_BYTES = 16000;
@@ -34,7 +37,7 @@ export const isPartyCode = (code: string): boolean => code.length === CODE_LENGT
 
 export const NO_SERVER = 'Could not reach the connection server. This network may be blocking it.';
 export const NO_ANSWER = 'The host did not answer. Check that their party is still open.';
-const BLOCKED = 'Found the party, but could not connect to the host. One of your networks may be blocking direct connections.';
+const BLOCKED = 'Found the party, but could not connect to the host. One of your networks is blocking it, even through the relay. Try another network.';
 
 /** Errors in words a player understands. */
 function describe(error: unknown): string {
@@ -102,26 +105,45 @@ export class Link {
   }
 }
 
+/** A PeerJS end with the relay, if there is one. Made only once the relay passwords are there (or too late). */
+async function makePeer(id: string): Promise<Peer> {
+  const iceServers = await relayServers();
+  return new Peer(id, iceServers === null ? { debug: 0 } : { debug: 0, config: { iceServers } });
+}
+
 /** The host's end: has a party code and takes up to `maxGuests` links. */
 export class HostPeer {
   onGuest: (link: Link) => void = () => {};
   onError: (message: string) => void = () => {};
-  private readonly peer: Peer;
+  private peer: Peer | null = null;
+  private isClosed = false;
 
   /** Resolves with the party code once the public server has it. */
   readonly ready: Promise<string>;
 
   constructor(private readonly maxGuests: () => number) {
     const code = makePartyCode();
-    this.peer = new Peer(PREFIX + code, { debug: 0 });
+    this.ready = makePeer(PREFIX + code).then((peer) => {
+      this.peer = peer;
+      if (this.isClosed) peer.destroy();
+      return this.listen(peer, code);
+    });
+  }
+
+  close(): void {
+    this.isClosed = true;
+    this.peer?.destroy();
+  }
+
+  private listen(peer: Peer, code: string): Promise<string> {
     let isOpen = false;
-    this.ready = new Promise((resolve, reject) => {
-      this.peer.on('open', () => {
+    const ready = new Promise<string>((resolve, reject) => {
+      peer.on('open', () => {
         isOpen = true;
         resolve(code);
       });
       // Once open, the server is only needed for new guests: losing it does not end a game whose links still work.
-      this.peer.on('error', (error) => {
+      peer.on('error', (error) => {
         if (isOpen) return;
         const message = describe(error);
         reject(new Error(message));
@@ -129,12 +151,12 @@ export class HostPeer {
       });
     });
     // Without the server nobody new can find the party, so a lost connection to it is made again.
-    this.peer.on('disconnected', () => {
+    peer.on('disconnected', () => {
       window.setTimeout(() => {
-        if (isOpen && !this.peer.destroyed && this.peer.disconnected) this.peer.reconnect();
+        if (isOpen && !peer.destroyed && peer.disconnected) peer.reconnect();
       }, RECONNECT_MS);
     });
-    this.peer.on('connection', (connection) => {
+    peer.on('connection', (connection) => {
       connection.on('open', () => {
         const link = new Link(connection);
         if (this.maxGuests() <= 0) {
@@ -145,18 +167,15 @@ export class HostPeer {
         this.onGuest(link);
       });
     });
-  }
-
-  close(): void {
-    this.peer.destroy();
+    return ready;
   }
 }
 
 /** A guest's end: one link to the host of a party code. */
 export class GuestPeer {
-  // With a name of its own: without one PeerJS asks the server for it first, and cannot be stopped while it waits.
-  private readonly peer = new Peer(`${PREFIX}guest-${Math.random().toString(36).slice(2, 12)}`, { debug: 0 });
+  private peer: Peer | null = null;
   private connection: DataConnection | null = null;
+  private isClosed = false;
 
   /** What it is still waiting for, in words, for when that takes too long. */
   get stuckAt(): string {
@@ -169,17 +188,23 @@ export class GuestPeer {
   readonly link: Promise<Link>;
 
   constructor(code: string) {
-    this.link = new Promise((resolve, reject) => {
-      this.peer.on('error', (error) => reject(new Error(describe(error))));
-      this.peer.on('open', () => {
-        const connection = this.connection = this.peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
-        connection.on('open', () => resolve(new Link(connection)));
-        connection.on('error', (error) => reject(new Error(describe(error))));
+    // With a name of its own: without one PeerJS asks the server for it first, and cannot be stopped while it waits.
+    this.link = makePeer(`${PREFIX}guest-${Math.random().toString(36).slice(2, 12)}`).then((peer) => {
+      this.peer = peer;
+      if (this.isClosed) peer.destroy();
+      return new Promise<Link>((resolve, reject) => {
+        peer.on('error', (error) => reject(new Error(describe(error))));
+        peer.on('open', () => {
+          const connection = this.connection = peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
+          connection.on('open', () => resolve(new Link(connection)));
+          connection.on('error', (error) => reject(new Error(describe(error))));
+        });
       });
     });
   }
 
   close(): void {
-    this.peer.destroy();
+    this.isClosed = true;
+    this.peer?.destroy();
   }
 }

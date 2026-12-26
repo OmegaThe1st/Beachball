@@ -1,5 +1,9 @@
 # The player count server. Put it online with:  cd server/presence && npx wrangler deploy
 # Then set the GitHub repository variable PRESENCE_URL to wss://<the address it prints>/online and publish the game again.
+# The relay needs a TURN key (Cloudflare dashboard: Realtime > TURN Server > Create). Give it to the worker once with
+#   npx wrangler secret put TURN_KEY_ID
+#   npx wrangler secret put TURN_KEY_API_TOKEN
+# Without them the game still works, only without the relay.
 name = "beachball-presence"
 main = "worker.js"
 compatibility_date = "2025-06-01"
