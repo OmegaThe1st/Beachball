@@ -1,5 +1,6 @@
 import type { Camera } from 'three';
 import { createScene } from './core/scene';
+import { Graphics } from './core/graphics';
 import { GameCamera } from './core/gameCamera';
 import { ShowcaseCamera } from './core/showcaseCamera';
 import { MenuShowcase } from './gameplay/menuShowcase';
@@ -45,6 +46,7 @@ import { TutorialPanel } from './ui/tutorialPanel';
 import { ScreenFade } from './ui/screenFade';
 import { TimingLabel } from './ui/timingLabel';
 import { createSoundControl } from './ui/soundControl';
+import { createGraphicsControl } from './ui/graphicsControl';
 import { createBallState } from './physics/ballState';
 import { stepBall } from './physics/ballPhysics';
 import type { DebugTools } from './debug/installDebug';
@@ -55,13 +57,14 @@ const container = document.getElementById('app');
 if (!container) throw new Error('Missing #app element in index.html');
 
 // Setup
-const { scene, renderer } = createScene(container);
+const { scene, renderer, sun } = createScene(container);
 const gameCamera = new GameCamera(container.clientWidth / container.clientHeight);
 const showcaseCamera = new ShowcaseCamera(container.clientWidth / container.clientHeight);
 const clock = new GameClock();
 
 const scenery = new Scenery();
 scene.add(createCourt(), scenery.object);
+const graphics = new Graphics(renderer, sun, scenery.crowd.object);
 
 // Players: the state (the "passport") is what the game uses, the visual (the "photo") only draws it.
 const { setter: setterHome, spiker: spikerHome } = CPU.home;
@@ -308,12 +311,15 @@ const showcaseDrag = new ShowcaseDrag(menu.surface, () => mode === null && menu.
 const loadingScreen = new LoadingScreen();
 const LOADING_MIN_MS = 2000; // the loading screen is shown at least this long, from when it starts to fade in
 
-/** Sound, and full screen where the browser allows it. Shown at the bottom of every menu screen. */
+/** Sound, full screen where the browser allows it, and graphics. Shown at the bottom of every menu screen. */
 function settingsRow(): HTMLElement {
   const row = createSoundControl(sounds);
   const fullscreen = createFullscreenButton();
   if (fullscreen) row.append(fullscreen);
-  return row;
+  const settings = document.createElement('div');
+  settings.className = 'menu-options';
+  settings.append(row, createGraphicsControl(graphics));
+  return settings;
 }
 
 // Leaving the tab or the window pauses a game in progress, so nothing happens while nobody is looking.

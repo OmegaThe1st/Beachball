@@ -128,7 +128,9 @@ const CSS = `
 .menu-lesson b { display:grid; place-items:center; width:22px; height:22px; border-radius:50%; font-size:12px; background:#2c2c2c; }
 .menu-lesson.bonus b { background:var(--gold-soft); color:var(--gold); }
 .menu-note { margin:0; font-size:13px; font-weight:500; color:var(--muted); }
-/* Sound and full screen. */
+/* Sound, full screen and graphics. */
+.menu-options { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; min-width:0; }
+.menu .menu-graphics { padding:9px 14px; font-size:13px; text-align:center; }
 .menu-sound { display:flex; align-items:center; gap:14px; margin-top:4px; }
 .menu-sound button { flex:none; width:104px; padding:9px 0; font-size:13px; }
 .menu-sound input { flex:1; min-width:0; accent-color:var(--gold); }
@@ -265,7 +267,7 @@ export class Menu {
       div('', lessonsLabel, this.lessonList, this.tutorialNote));
 
     // The Settings tab: the sound row moves here while the start screen is open.
-    this.settings.append(label('Sound'));
+    this.settings.append(label('Sound and graphics'));
     const settingsPane = div('menu-pane', this.settings);
 
     const panes = { play: playPane, learn: learnPane, settings: settingsPane };

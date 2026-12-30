@@ -4,15 +4,15 @@ import { COLORS } from '../world/constants';
 export interface SceneContext {
   scene: THREE.Scene;
   renderer: THREE.WebGLRenderer;
+  sun: THREE.DirectionalLight;
 }
 
-/** Creates the scene, the renderer (which draws to a <canvas>), and the lights. */
+/** Creates the scene, the renderer (which draws to a <canvas>), and the lights. `graphics.ts` sets how sharp they are. */
 export function createScene(container: HTMLElement): SceneContext {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(COLORS.sky);
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(container.clientWidth, container.clientHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -25,7 +25,6 @@ export function createScene(container: HTMLElement): SceneContext {
   const sun = new THREE.DirectionalLight(0xfff0d8, 2.1);
   sun.position.set(6, 14, 4);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(3072, 3072);
   // The shadow camera must cover the court and what stands around it, otherwise shadows get cut off.
   sun.shadow.camera.left = -17;
   sun.shadow.camera.right = 17;
@@ -36,5 +35,5 @@ export function createScene(container: HTMLElement): SceneContext {
   sun.shadow.normalBias = 0.03; // keeps lit surfaces from shading themselves in stripes
   scene.add(sun);
 
-  return { scene, renderer };
+  return { scene, renderer, sun };
 }

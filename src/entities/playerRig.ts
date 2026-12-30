@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { forwardOf } from '../gameplay/playerState';
+import { merge, painted } from '../world/shapes';
 import { solveLimb } from './limbSolver';
 
 // Body measurements in meters. Standing straight, the top of the head is at about PLAYER_HEIGHT.
@@ -98,34 +99,54 @@ const joint = new THREE.Vector3();
 const end = new THREE.Vector3();
 const direction = new THREE.Vector3();
 
-/** The player's body parts. `apply` places them all to match a pose; it makes no decisions of its own. */
+/**
+ * The player's body parts. `apply` places them all to match a pose; it makes no decisions of its own.
+ * All parts are one mesh, drawn at once, because drawing them one by one is slow. Each part is a bone of that mesh,
+ * and every corner of the mesh belongs to exactly one bone, so the parts stay stiff.
+ */
 export class PlayerRig {
   readonly root = new THREE.Group();
 
-  private readonly pelvis = new THREE.Group();
-  private readonly chest = new THREE.Group();
-  private readonly head = new THREE.Group();
+  private readonly bones: THREE.Bone[] = [];
+  private readonly pelvis: THREE.Bone;
+  private readonly chest: THREE.Bone;
+  private readonly head: THREE.Bone;
   private readonly legs: [Limb, Limb];
   private readonly arms: [Limb, Limb];
   private readonly feet: [THREE.Object3D, THREE.Object3D];
 
   constructor(look: PlayerLook) {
-    const material = (color: number): THREE.MeshStandardMaterial =>
-      new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.85 });
-    const skin = material(look.skin);
-    const shorts = material(look.shorts);
+    const shapes: THREE.BufferGeometry[] = [];
+    /** A bone with these shapes on it, which are measured from the bone's own origin. */
+    const part = (partShapes: THREE.BufferGeometry[]): THREE.Bone => {
+      const bone = new THREE.Bone();
+      shapes.push(attachTo(this.bones.length, merge(partShapes)));
+      this.bones.push(bone);
+      return bone;
+    };
+    const { skin, shorts } = look;
+    const leg = (): Limb => ({ upper: part(thighShapes(skin, shorts)), lower: part(boneShapes(SHIN, 0.065, 0.045, skin)) });
+    const arm = (): Limb => ({ upper: part(boneShapes(UPPER_ARM, 0.06, 0.048, skin)), lower: part(forearmShapes(skin)) });
 
-    this.buildTorso(material(look.jersey), shorts, skin);
-    this.buildHead(skin, material(look.hair), material(0xffffff));
-    this.legs = [buildLeg(skin, shorts), buildLeg(skin, shorts)];
-    this.arms = [buildArm(skin), buildArm(skin)];
-    this.feet = [buildFoot(skin), buildFoot(skin)];
+    this.pelvis = part([painted(new THREE.CylinderGeometry(0.155, 0.175, 0.2, 10), shorts).scale(1, 1, 0.75).translate(0, 0.01, 0)]);
+    this.chest = part([
+      painted(new THREE.CylinderGeometry(0.2, 0.15, 0.46, 10), look.jersey).scale(1, 1, 0.65).translate(0, 0.21, 0),
+      painted(new THREE.CylinderGeometry(0.05, 0.06, 0.12, 8), skin).translate(0, 0.48, 0),
+    ]);
+    this.head = part(headShapes(skin, look.hair));
+    this.legs = [leg(), leg()];
+    this.arms = [arm(), arm()];
+    this.feet = [part([footShape(skin)]), part([footShape(skin)])];
 
-    this.root.add(this.pelvis, this.chest, this.head, ...this.feet);
-    for (const limb of [...this.legs, ...this.arms]) this.root.add(limb.upper, limb.lower);
-    this.root.traverse((part) => {
-      part.castShadow = true;
-    });
+    const body = new THREE.SkinnedMesh(
+      merge(shapes),
+      new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85 }),
+    );
+    body.castShadow = true;
+    body.frustumCulled = false; // its size is only known for the pose it was made in
+    this.root.add(...this.bones, body);
+    // The shapes are already measured from their bones, so there is no rest pose to take away.
+    body.bind(new THREE.Skeleton(this.bones, this.bones.map(() => new THREE.Matrix4())), new THREE.Matrix4());
   }
 
   apply(pose: RigPose): void {
@@ -173,74 +194,58 @@ export class PlayerRig {
     placeBone(this.arms[index].upper, start, joint);
     placeBone(this.arms[index].lower, joint, end);
   }
-
-  private buildTorso(jersey: THREE.Material, shorts: THREE.Material, skin: THREE.Material): void {
-    const hips = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.175, 0.2, 10), shorts);
-    hips.scale.z = 0.75;
-    hips.position.y = 0.01;
-    this.pelvis.add(hips);
-
-    const shirt = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.15, 0.46, 10), jersey);
-    shirt.scale.z = 0.65;
-    shirt.position.y = 0.21;
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.12, 8), skin);
-    neck.position.y = 0.48;
-    this.chest.add(shirt, neck);
-  }
-
-  /** A beach player wears a sun visor. Its brim also shows which way they look. */
-  private buildHead(skin: THREE.Material, hair: THREE.Material, visor: THREE.Material): void {
-    const face = new THREE.Mesh(new THREE.SphereGeometry(0.135, 12, 9), skin);
-    face.scale.y = 1.12;
-    face.position.y = 0.17;
-    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.146, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), hair);
-    hairCap.position.set(0, 0.195, 0.012);
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.045, 12), visor);
-    band.position.y = 0.205;
-    const brim = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.018, 0.13), visor);
-    brim.position.set(0, 0.195, -0.19);
-    this.head.add(face, hairCap, band, brim);
-  }
 }
 
-function buildLeg(skin: THREE.Material, shorts: THREE.Material): Limb {
-  const upper = buildBone(THIGH, 0.085, 0.065, skin);
-  const shortsLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.118, 0.27, 9), shorts);
-  shortsLeg.position.y = 0.13;
-  const shortsTop = new THREE.Mesh(new THREE.SphereGeometry(0.114, 9, 6), shorts); // covers the hip joint
-  upper.add(shortsLeg, shortsTop);
-  return { upper, lower: buildBone(SHIN, 0.065, 0.045, skin) };
+/** Ties every corner of a shape to one bone. */
+function attachTo(bone: number, shape: THREE.BufferGeometry): THREE.BufferGeometry {
+  const { count } = shape.attributes.position;
+  const indices = new Uint16Array(count * 4);
+  const weights = new Float32Array(count * 4);
+  for (let i = 0; i < count * 4; i += 4) {
+    indices[i] = bone;
+    weights[i] = 1;
+  }
+  shape.setAttribute('skinIndex', new THREE.BufferAttribute(indices, 4));
+  shape.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4));
+  return shape;
 }
 
-function buildArm(skin: THREE.Material): Limb {
-  const lower = buildBone(FOREARM, 0.048, 0.038, skin);
-  const hand = new THREE.Mesh(new THREE.SphereGeometry(0.058, 8, 6), skin);
-  hand.position.y = FOREARM + 0.03;
-  lower.add(hand);
-  return { upper: buildBone(UPPER_ARM, 0.06, 0.048, skin), lower };
+/** A beach player wears a sun visor. Its brim also shows which way they look. */
+function headShapes(skin: number, hair: number): THREE.BufferGeometry[] {
+  const visor = 0xffffff;
+  return [
+    painted(new THREE.SphereGeometry(0.135, 12, 9), skin).scale(1, 1.12, 1).translate(0, 0.17, 0),
+    painted(new THREE.SphereGeometry(0.146, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), hair).translate(0, 0.195, 0.012),
+    painted(new THREE.CylinderGeometry(0.15, 0.15, 0.045, 12), visor).translate(0, 0.205, 0),
+    painted(new THREE.BoxGeometry(0.2, 0.018, 0.13), visor).translate(0, 0.195, -0.19),
+  ];
+}
+
+function thighShapes(skin: number, shorts: number): THREE.BufferGeometry[] {
+  return [
+    ...boneShapes(THIGH, 0.085, 0.065, skin),
+    painted(new THREE.CylinderGeometry(0.112, 0.118, 0.27, 9), shorts).translate(0, 0.13, 0),
+    painted(new THREE.SphereGeometry(0.114, 9, 6), shorts), // covers the hip joint
+  ];
+}
+
+function forearmShapes(skin: number): THREE.BufferGeometry[] {
+  const hand = painted(new THREE.SphereGeometry(0.058, 8, 6), skin).translate(0, FOREARM + 0.03, 0);
+  return [...boneShapes(FOREARM, 0.048, 0.038, skin), hand];
 }
 
 /** A bare foot. Its origin is the ankle and the toes point along local -Z. */
-function buildFoot(skin: THREE.Material): THREE.Object3D {
-  const foot = new THREE.Group();
-  const sole = new THREE.Mesh(new THREE.SphereGeometry(0.5, 8, 6), skin);
-  sole.scale.set(0.11, 0.085, 0.27);
-  sole.position.set(0, -0.03, -0.07);
-  foot.add(sole);
-  return foot;
+function footShape(skin: number): THREE.BufferGeometry {
+  return painted(new THREE.SphereGeometry(0.5, 8, 6), skin).scale(0.11, 0.085, 0.27).translate(0, -0.03, -0.07);
 }
 
 /** A tapered limb part running from its origin up local +Y, with a round joint at each end. */
-function buildBone(length: number, startRadius: number, endRadius: number, material: THREE.Material): THREE.Object3D {
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(endRadius, startRadius, length, 8), material);
-  shaft.position.y = length / 2;
-  const startJoint = new THREE.Mesh(new THREE.SphereGeometry(startRadius, 8, 6), material);
-  const endJoint = new THREE.Mesh(new THREE.SphereGeometry(endRadius, 8, 6), material);
-  endJoint.position.y = length;
-
-  const bone = new THREE.Group();
-  bone.add(shaft, startJoint, endJoint);
-  return bone;
+function boneShapes(length: number, startRadius: number, endRadius: number, color: number): THREE.BufferGeometry[] {
+  return [
+    painted(new THREE.CylinderGeometry(endRadius, startRadius, length, 8), color).translate(0, length / 2, 0),
+    painted(new THREE.SphereGeometry(startRadius, 8, 6), color),
+    painted(new THREE.SphereGeometry(endRadius, 8, 6), color).translate(0, length, 0),
+  ];
 }
 
 /** Puts a bone at `from`, pointing at `to`. */

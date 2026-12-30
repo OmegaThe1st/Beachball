@@ -39,7 +39,7 @@ export class Scenery {
   readonly object = new THREE.Group();
 
   private readonly sea = new Sea();
-  private readonly crowd: Crowd;
+  readonly crowd: Crowd;
   private readonly crowns: THREE.Mesh[] = [];
   private readonly boats: THREE.Mesh[] = [];
   private time = 0;
