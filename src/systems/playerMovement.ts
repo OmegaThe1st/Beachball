@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { BLOCK, DIVE } from '../gameplay/actionConfig';
+import { BLOCK, DIVE, SERVE } from '../gameplay/actionConfig';
 import { PlayerState, sideSign } from '../gameplay/playerState';
+import { serveDistance } from '../gameplay/serve';
 import {
   HALF_LENGTH,
   HALF_WIDTH,
@@ -33,6 +34,7 @@ export function updatePlayerMovement(player: PlayerState, deltaSeconds: number):
 }
 
 export function movesItself({ action }: PlayerState): boolean {
+  if (action.kind === 'serve') return action.jump !== null;
   return action.kind === 'spike' || action.kind === 'dive' || (action.kind === 'block' && action.phase === 'jump');
 }
 
@@ -50,7 +52,12 @@ export function limitsOf(player: PlayerState): CourtLimits {
   return {
     side: Math.max(MAX_X + margin, Math.abs(position.x), walkBack ? Math.abs(walkBack.to.x) : 0),
     nearest: action.kind === 'dive' ? THREE.MathUtils.clamp(netDistance, MIN_NET_DISTANCE, DIVE.netDistance) : MIN_NET_DISTANCE,
-    farthest: Math.max(MAX_NET_DISTANCE + margin, netDistance, walkBack ? Math.abs(walkBack.to.z) : 0),
+    farthest: Math.max(
+      MAX_NET_DISTANCE + margin,
+      netDistance,
+      walkBack ? Math.abs(walkBack.to.z) : 0,
+      action.kind === 'serve' ? serveDistance(action.type) : 0,
+    ),
   };
 }
 
@@ -67,6 +74,12 @@ function steer(player: PlayerState, deltaSeconds: number): void {
   if (action.kind === 'block') {
     const toSpot = sideSign(player.half) * BLOCK.netDistance - position.z;
     wantedVelocity.z = THREE.MathUtils.clamp(toSpot * BLOCK.pullRate, -BLOCK.maxPullSpeed, BLOCK.maxPullSpeed);
+  }
+  // A server who chose another serve walks to where that one starts.
+  if (action.kind === 'serve' && action.phase === 'hold') {
+    const toSpot = sideSign(player.half) * serveDistance(action.type) - position.z;
+    const { rate, maxSpeed } = SERVE.stepBack;
+    wantedVelocity.z = Math.abs(toSpot) < 0.01 ? 0 : THREE.MathUtils.clamp(toSpot * rate, -maxSpeed, maxSpeed);
   }
   const hasInput = wantedVelocity.lengthSq() > 0;
 

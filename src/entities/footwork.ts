@@ -47,6 +47,8 @@ const SPIKE_AIR: readonly Keyframe<AirName>[] = [
   { at: 0.62, hitHeight: 0.12, hitAhead: 0.02, otherHeight: 0.1, otherAhead: 0.12, sideways: 0.2, toeDown: 0.5 },
   { at: 0.75, hitHeight: 0.07, hitAhead: -0.08, otherHeight: 0.07, otherAhead: 0.08, sideways: 0.23, toeDown: 0.1 },
 ];
+/** The usual jump, for the poses above. */
+export const SPIKE_JUMP: JumpShape = { airSeconds: 0.756, kick: 1 };
 const LEAVE_SAND_SECONDS = 0.12; // the feet ease from where they took off into the poses above
 
 // The jump of a block: the legs hang down, knees a little bent in the middle, toes pointing.
@@ -78,7 +80,14 @@ interface Stride {
   turn: number; // radians from where the body faces
 }
 
+/** How a jump differs from a full spike: shorter, and with the feet kicked up less (`kick` 0 = the legs just hang). */
+export interface JumpShape {
+  airSeconds: number;
+  kick: number;
+}
+
 interface SpikeFootwork {
+  jump: JumpShape;
   sinceTakeoff: number; // seconds; negative = still approaching
   groundSeconds: number;
   firstStep: { at: number; position: THREE.Vector3 }; // where the body is when the first step ends, seconds from the start
@@ -239,7 +248,7 @@ export class Footwork {
       const isHitSide = index !== input.leadFoot;
 
       if (this.isInAir) {
-        placeAirborneFoot(index, foot, foot.step!, isHitSide, time, input);
+        placeAirborneFoot(index, foot, foot.step!, isHitSide, time, input, spike.jump);
         continue;
       }
       const stride = this.strides[index].filter(({ from }) => from <= time).pop();
@@ -375,10 +384,12 @@ function placeAirborneFoot(
   isHitSide: boolean,
   time: number,
   input: FootworkInput,
+  { airSeconds, kick }: JumpShape,
 ): void {
-  const read = (name: AirName): number => sampleKeyframes(SPIKE_AIR, name, time);
-  const height = read(isHitSide ? 'hitHeight' : 'otherHeight');
-  const ahead = read(isHitSide ? 'hitAhead' : 'otherAhead');
+  const poseTime = (time * SPIKE_JUMP.airSeconds) / airSeconds;
+  const read = (name: AirName): number => sampleKeyframes(SPIKE_AIR, name, poseTime);
+  const height = THREE.MathUtils.lerp(ANKLE_HEIGHT, read(isHitSide ? 'hitHeight' : 'otherHeight'), kick);
+  const ahead = read(isHitSide ? 'hitAhead' : 'otherAhead') * kick;
   const eased = THREE.MathUtils.smoothstep(time, 0, LEAVE_SAND_SECONDS);
   bodyOffset(input.bodyYaw, SIDES[index] * read('sideways'), height, ahead, home);
   foot.world.lerpVectors(step.from, home, eased).add(input.position);

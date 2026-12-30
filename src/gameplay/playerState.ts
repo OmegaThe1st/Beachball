@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BallState, BallTouch, CourtHalf } from '../physics/ballState';
-import { MAX_TOUCHES, SetPosition, SetTempo } from './actionConfig';
+import { MAX_TOUCHES, ServeType, SetPosition, SetTempo } from './actionConfig';
 import { PlayerCommands } from './commands';
 
 export type PlayerRole = 'setter' | 'spiker';
@@ -33,6 +33,9 @@ export interface ApproachPoint {
   velocity: THREE.Vector3;
 }
 
+/** Where an approach begins, the end of the slow first step, the plant, and the takeoff. */
+export type ApproachPath = [ApproachPoint, ApproachPoint, ApproachPoint, ApproachPoint];
+
 /**
  * The hitting arm on its way. Everything is settled when the key is pressed, because the ball and the
  * jump can both be predicted exactly.
@@ -60,10 +63,16 @@ export interface SpikeAction {
   tempo: SetTempo;
   elapsed: number;
   groundSeconds: number;
-  /** Where it began, the end of the slow first step, the plant, and the takeoff. */
-  path: [ApproachPoint, ApproachPoint, ApproachPoint, ApproachPoint];
+  path: ApproachPath;
   takeoff: THREE.Vector3;
   swing: Swing | null; // null until the second press. One per jump
+}
+
+/** The run-up and jump of a serve, with the same steps as a spike. Its clock starts at the first press. */
+export interface ServeJump {
+  groundSeconds: number;
+  path: ApproachPath;
+  takeoff: THREE.Vector3;
 }
 
 /**
@@ -75,6 +84,9 @@ export interface ServeAction {
   phase: 'hold' | 'lift' | 'toss';
   elapsed: number;
   startZ: number;      // where the player stood at the toss, before the step in
+  type: ServeType;     // follows the player's choice until the toss
+  jump: ServeJump | null; // the approach and the jump, from the toss on. Null for a standing serve
+  tossIn: number | null; // seconds until the ball is tossed by itself, or null without a limit
   touch: BallTouch;    // one for the whole serve, to notice when the ball is taken away
   swing: Swing | null; // null until the second press
 }
@@ -187,6 +199,7 @@ export interface PlayerState {
   movementScale: number;   // 1 = full speed. Actions lower it while they hold the player
   touchLockout: number;    // seconds until this player may touch the ball again
   lastContact: ContactEvent | null;
+  serveType: ServeType;    // the player's choice, kept from serve to serve
   celebration: Celebration | null; // only between rallies
   walkBack: WalkBack | null;       // only between rallies, after the celebration
   isHoldingBall: boolean;          // both hands are on the dead ball, or reaching for it
@@ -208,6 +221,7 @@ export function createPlayerState(half: CourtHalf, role: PlayerRole, x: number, 
     movementScale: 1,
     touchLockout: 0,
     lastContact: null,
+    serveType: 'standing',
     celebration: null,
     walkBack: null,
     isHoldingBall: false,

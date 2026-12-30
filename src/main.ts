@@ -18,7 +18,7 @@ import { PlayerVisual } from './entities/player';
 import { KeyboardInput } from './input/keyboard';
 import { HumanController } from './input/humanController';
 import { CpuController } from './input/cpuController';
-import { CPU, CPU_SKILL, TUTORIAL, TUTORIAL_BLOCKER_SKILL, TUTORIAL_CPU_SKILL } from './gameplay/actionConfig';
+import { CPU, CPU_SKILL, SERVE_TYPES, ServeType, TUTORIAL, TUTORIAL_BLOCKER_SKILL, TUTORIAL_CPU_SKILL } from './gameplay/actionConfig';
 import { isLandingDive } from './gameplay/dive';
 import { Habits } from './gameplay/habits';
 import { Match } from './gameplay/match';
@@ -331,7 +331,20 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('blur', pauseIfPlaying);
 
+/** The serve the human last chose, also after closing the game. */
+const SERVE_KEY = 'beachball.serveType';
+let savedServe: ServeType = SERVE_TYPES.find((type) => type === localStorage.getItem(SERVE_KEY)) ?? 'standing';
+
+function rememberServe(): void {
+  if (mode === null || mode === 'tutorial' || guestGame || human.serveType === savedServe) return;
+  savedServe = human.serveType;
+  localStorage.setItem(SERVE_KEY, savedServe);
+}
+
 function switchMode(newMode: GameMode | null): void {
+  for (const { state } of players) state.serveType = 'standing'; // someone online may have changed theirs
+  humanController.canChooseServe = newMode !== 'tutorial';
+  if (newMode !== null && newMode !== 'tutorial') human.serveType = savedServe;
   // First, so that switching the practice tools off cannot undo the tutorial's settings below.
   debug?.setActive(newMode === 'practice');
   if (mode === 'tutorial') {
@@ -458,6 +471,7 @@ startGameLoop(
       opponentController.update(deltaSeconds);
       opponentSetterController.update(deltaSeconds);
     }
+    rememberServe();
     let isHit = false;
     for (const { state } of guestGame ? [] : players) {
       const contact = updatePlayerActions(state, ballState, deltaSeconds);

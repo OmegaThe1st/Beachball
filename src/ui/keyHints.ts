@@ -5,6 +5,7 @@ import { BallState } from '../physics/ballState';
 
 const LABELS: Record<ActionCommand, string> = {
   serve: 'Toss, then hit',
+  cycleServe: 'Serve type',
   receive: 'Receive',
   dive: 'Dive',
   spike: 'Approach, then hit',

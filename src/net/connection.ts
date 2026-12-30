@@ -8,7 +8,7 @@ import { relayServers } from './relay';
  */
 
 /** Keeps our codes apart from other apps on the same public server, and old versions of the game from new ones. */
-const PREFIX = 'beachball-v3-';
+const PREFIX = 'beachball-v4-';
 // No 0/O or 1/I, which are easy to mix up when a code is read out.
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 5;

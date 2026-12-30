@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RECEIVE, SERVE, SPIKE } from '../gameplay/actionConfig';
 import { secondsToFallTo } from '../gameplay/ballPrediction';
 import { PlayerState, ServeAction, SpikeAction, dutyOf } from '../gameplay/playerState';
+import { secondsUntilServeHit } from '../gameplay/serve';
 import {
   approachStart,
   availableSet,
@@ -32,7 +33,7 @@ const BALL_RING_SIZE = 1.5;     // of the ball's radius, when closed
  */
 export class AttackGuide {
   readonly object = new THREE.Group();
-  /** Also rings for the serve's hit and the receive. Only the tutorial turns them on, so a match stays hard. */
+  /** Also a ring for the receive. Only the tutorial turns it on, so a match stays hard. */
   showTutorialTiming = false;
   /** The attack's own guides: where to start the approach, the hit's ring, the other team's shots. */
   showAttack = true;
@@ -97,17 +98,21 @@ export class AttackGuide {
     closeRing(this.ballRing, ball.radius * BALL_RING_SIZE, wait, isNow);
   }
 
-  /** Closes on the middle of the perfect window; green through the whole clean one. Lead is as in the serve. */
+  /**
+   * Closes on the middle of the perfect window; green through the whole clean one. Lead is as in the serve. For a jump
+   * serve that is just before the top of the jump, because the arm needs a moment to get to the ball.
+   */
   private guideServe(action: ServeAction, ball: BallState, camera: THREE.Camera): void {
-    if (!this.showTutorialTiming || action.phase !== 'toss' || action.swing !== null) return;
-    const lead = secondsToFallTo(ball, SERVE.contact.height);
-    const { tooLate, perfectFrom, perfectTo } = SERVE.timing;
+    if (action.phase !== 'toss' || action.swing !== null) return;
+    const lead = secondsUntilServeHit(action, ball);
+    const { timing, perfect } = SERVE.shots[action.type];
+    const { tooLate, perfectFrom, perfectTo } = timing;
     if (lead === null || lead < tooLate) return;
-    const wait = lead - (SERVE.perfect.from + SERVE.perfect.to) / 2;
+    const wait = lead - (perfect.from + perfect.to) / 2;
     if (wait > CLOSING_SECONDS) return;
     this.ballRing.position.copy(ball.position);
     this.ballRing.quaternion.copy(camera.quaternion);
-    const [from, to] = this.showPerfectServe ? [SERVE.perfect.from, SERVE.perfect.to] : [perfectFrom, perfectTo];
+    const [from, to] = this.showPerfectServe ? [perfect.from, perfect.to] : [perfectFrom, perfectTo];
     const isNow = lead >= from && lead <= to;
     closeRing(this.ballRing, ball.radius * BALL_RING_SIZE, wait, isNow);
   }

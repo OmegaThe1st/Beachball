@@ -34,7 +34,7 @@ export function updateSetChoice(player: PlayerState, ball: BallState): void {
 }
 
 /** The option after `current`, going back to the first after the last. */
-function nextOf<T>(options: readonly T[], current: T): T {
+export function nextOf<T>(options: readonly T[], current: T): T {
   return options[(options.indexOf(current) + 1) % options.length];
 }
 

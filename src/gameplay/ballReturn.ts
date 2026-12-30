@@ -41,7 +41,7 @@ export class BallReturn {
     private readonly homeOf: (player: PlayerState) => { x: number; z: number },
   ) {
     const { half, handedness } = server;
-    this.spot = serveSpot(half);
+    this.spot = serveSpot(server);
     this.hands = toVector(fromFeet({ position: this.spot, half, handedness }, SERVE.hold));
 
     const distanceToBall = (player: PlayerState): number => player.position.distanceTo(ball.position);

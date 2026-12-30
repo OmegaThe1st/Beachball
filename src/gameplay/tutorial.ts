@@ -314,7 +314,7 @@ export const LESSONS: readonly Lesson[] = [
       'Every rally starts with a serve, from behind the back line of your half.',
       "The serve is about timing. We start in slow motion and speed up with every good serve. I'll zoom in on you.",
     ],
-    text: 'Press [J] to toss. Press [J] again when the ring around the ball turns green. [A] [D] aim along the line.',
+    text: 'Press [J] to toss. Press [J] again when the ring around the ball turns green. Walk with [A] [D] to aim, or hold one as you hit to angle the serve.',
     guide: 'serveRing',
     isFast: true,
     setup({ human, ball }) {

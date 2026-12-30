@@ -1,5 +1,5 @@
 import { BallState, BallTouch, CourtHalf } from '../physics/ballState';
-import { CPU, MATCH } from './actionConfig';
+import { CPU, MATCH, SERVE } from './actionConfig';
 import { startCelebrations, updateCelebrations } from './celebration';
 import { MatchStats } from './matchStats';
 import { PlayerState, placePlayer, sideSign } from './playerState';
@@ -118,7 +118,7 @@ export class Match {
     const { ball, players, server } = this;
     if (this.ballReturn === null) {
       for (const player of players) {
-        const { x, z } = player === server ? serveSpot(player.half) : homeOf(player);
+        const { x, z } = player === server ? serveSpot(player) : homeOf(player);
         startWalkBack(player, x, z, { isNeeded: player === server });
       }
       this.ballReturn = new BallReturn(ball, players, server, homeOf);
@@ -175,7 +175,7 @@ export class Match {
     this.sincePoint = 0;
     this.ballReturn = null;
     this.touches = [];
-    startServe(this.server, this.ball);
+    startServe(this.server, this.ball, SERVE.holdLimitSeconds);
   }
 }
 

@@ -8,6 +8,7 @@ import { divePlatformAt } from '../gameplay/dive';
 import { Habits, weightedIndex } from '../gameplay/habits';
 import { homeOf } from '../gameplay/match';
 import { PlayerState, ServeAction, SetChoice, SpikeAction, canTouch, isThirdTouchNext, sideSign } from '../gameplay/playerState';
+import { secondsUntilServeHit } from '../gameplay/serve';
 import { perfectSetSpot } from '../gameplay/set';
 import {
   Aim,
@@ -124,11 +125,12 @@ export class CpuController {
       if (isThere && serving.wait <= 0) player.commands.press('serve');
       return;
     }
+    player.commands.moveX = 0; // walking on would angle the serve
     if (action.phase !== 'toss' || action.swing !== null) return;
-    const { perfectFrom, perfectTo } = SERVE.timing;
+    const { perfectFrom, perfectTo } = SERVE.shots[action.type].timing;
     const error = this.servesPerfectly ? 0 : this.skill.serveError * this.serveError;
     const lead = this.serveLead ?? (perfectFrom + perfectTo) / 2 + error;
-    const time = secondsToFallTo(ball, SERVE.contact.height);
+    const time = secondsUntilServeHit(action, ball);
     if (time === null || time > lead) return;
     player.commands.press('serve');
     this.serveError = randomError();
@@ -154,7 +156,7 @@ export class CpuController {
     if (this.floatRead?.serve !== lastTouch) {
       this.floatRead = { serve: lastTouch, errorX: this.skill.floatError * randomError() };
     }
-    return this.floatRead.errorX;
+    return this.floatRead.errorX * (float.strength / SERVE.shots.standing.floats.perfect); // a weaker swerve fools it less
   }
 
   private isStillReacting(): boolean {

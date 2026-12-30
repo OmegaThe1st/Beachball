@@ -202,13 +202,21 @@ export const TIP = {
   spin: 3,       // radians per second, visual only
 } as const;
 
+/** The serves a player can choose from, in the order the key goes through them. */
+export const SERVE_TYPES = ['standing', 'jumpFloat'] as const;
+export type ServeType = (typeof SERVE_TYPES)[number];
+
 /**
  * Serve: a standing float. The first press tosses the ball, the second hits it on the way down.
  * Quality is timing only, and where the server stands along the baseline is the aim.
  * Places are from the feet: `side` toward the hitting arm, `forward` toward the net.
  */
 export const SERVE = {
-  start: { x: 1, behindLine: 0.75 },
+  holdLimitSeconds: 8,  // in a match: after this long with the ball in hand it is tossed by itself
+  showLimitSeconds: 3,  // the server sees the last part of it counting down
+
+  start: { x: 1, behindLine: { standing: 0.75, jumpFloat: 1.9 } },
+  stepBack: { rate: 6, maxSpeed: 2.6 }, // after choosing another serve: per second and m/s, to where that one starts
   movementScale: 0.5, // along the baseline, with the ball in hand
 
   hold: { side: -0.1, forward: 0.42, height: 1.08 },
@@ -218,15 +226,44 @@ export const SERVE = {
   step: { from: 0.25, seconds: 0.34, distance: 0.3 }, // into the court, in seconds from the release
   contact: { side: 0.2, forward: 0.36, height: 2 },
 
-  // Lead = seconds between the press and the ball reaching contact height, as in RECEIVE.
-  // A press even earlier than tooEarly is ignored instead of wasting the toss.
-  // Between perfectFrom and perfectTo the hit is clean. Outside it, the serve starts to fail.
-  timing: { tooLate: -0.06, perfectFrom: 0.02, perfectTo: 0.13, tooEarly: 0.32 },
+  // What makes each serve its own. In each:
+  // `timing`: lead = seconds between the press and the ball reaching the hand, as in RECEIVE. A press even earlier
+  //   than tooEarly is ignored instead of wasting the toss. Between perfectFrom and perfectTo the hit is clean.
+  //   Outside it, the serve starts to fail.
+  // `perfect`: only this small part of the clean window makes a PERFECT serve (about 3 frames at 60 per second).
+  // `floats`: how hard the swerve pushes (m/s^2) after a perfect hit and after any other clean one. 0 = flies straight.
+  // `flightSeconds`: to the sand. A poor contact is a slow, easy ball. A flatter one than the net allows is slowed down.
+  // `angle`: meters sideways that holding A or D at contact moves the landing.
+  shots: {
+    standing: {
+      timing: { tooLate: -0.06, perfectFrom: 0.02, perfectTo: 0.13, tooEarly: 0.32 },
+      perfect: { from: 0.05, to: 0.1 },
+      floats: { perfect: 10, clean: 0 },
+      flightSeconds: { best: 1, worst: 1.35 },
+      angle: 2.2,
+    },
+    jumpFloat: {
+      timing: { tooLate: -0.06, perfectFrom: 0.03, perfectTo: 0.12, tooEarly: 0.28 },
+      perfect: { from: 0.05, to: 0.1 },
+      floats: { perfect: 14, clean: 6 },
+      flightSeconds: { best: 0.9, worst: 1.3 },
+      angle: 2.6,
+    },
+  },
   qualityAtTimingEdge: 0.25,
-  // Only this small part of the clean window makes a PERFECT serve (about 3 frames at 60 per second). It is the one
-  // that floats. Every other clean serve is a good one, with at most this quality.
-  perfect: { from: 0.05, to: 0.1 },
-  bestWithoutPerfect: 0.85,
+  bestWithoutPerfect: 0.85, // quality of a clean serve that is not perfect
+
+  // The jump float of the beach: a few steps with a low toss on the way, and a small hop, because sand gives little
+  // back. The feet leave it behind the line and come down in the court. The ball is hit at the top of the hop.
+  jump: {
+    groundSeconds: 0.74,    // from the press to takeoff, the lift of the ball included
+    firstStep: { time: 0.5, distance: 0.34 }, // as in SPIKE
+    takeoffBehindLine: 0.2,
+    height: 0.5,
+    forwardSpeed: 1.4,
+    recoverySeconds: 0.25,  // the landing sinks into the sand
+  },
+
   minSwingSeconds: 0.05,
   followThroughSeconds: 0.25,
   recoverySeconds: 0.1,
@@ -235,14 +272,15 @@ export const SERVE = {
   // moving. Only sideways: its height and timing stay honest.
   float: {
     start: 0.12,         // seconds after the hit
-    strength: 10,        // m/s^2. 14 felt great too, but is saved for a jump float
     period: 0.8,         // seconds for the push to go one way and back
     sidelineMargin: 0.3, // meters: it never swerves out over the sideline by itself
   },
 
-  // The shot: straight ahead and deep.
+  // The shot: deep, and straight ahead unless a direction is held at contact.
   depth: 6.4,
-  flightSeconds: { best: 1, worst: 1.35 }, // to the sand. A poor contact is a slow, easy ball
+  // An angled serve is never aimed closer to the sideline than the margin. The worst timing carries it this much
+  // further, which can be out.
+  angled: { sidelineMargin: 0.4, wide: 1.2 },
   netClearance: 0.2,
   // A press that is called EARLY clips the tape: the ball crosses the net this many meters too low to
   // clear it, aimed at this depth (which the tape then changes).

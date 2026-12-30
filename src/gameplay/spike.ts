@@ -7,6 +7,7 @@ import { secondsToFallTo } from './ballPrediction';
 import { followCurve } from './curve';
 import { flightSeconds, secondsToClear, velocityToArrive } from './launchSolver';
 import {
+  ApproachPath,
   ApproachPoint,
   ContactEvent,
   ContactVerdict,
@@ -52,7 +53,7 @@ export function tryStartSpike(player: PlayerState, ball: BallState): boolean {
     tempo: choice.tempo,
     elapsed: 0,
     groundSeconds,
-    path: planApproach(player, takeoff, choice.tempo, groundSeconds),
+    path: planApproach(player, takeoff, groundSeconds, SPIKE.firstStep[choice.tempo], SPIKE.jump.forwardSpeed),
     takeoff,
     swing: null,
   };
@@ -82,7 +83,7 @@ function moveThroughJump(player: PlayerState, action: SpikeAction, deltaSeconds:
   const jumpZ = -sideSign(player.half) * SPIKE.jump.forwardSpeed;
   const airTime = secondsSinceTakeoff(action);
   if (airTime < 0) {
-    followPath(player, action);
+    followPath(player, action.path, action.elapsed);
     return;
   }
 
@@ -98,7 +99,8 @@ function moveThroughJump(player: PlayerState, action: SpikeAction, deltaSeconds:
   }
 }
 
-function followPath({ position, velocity }: PlayerState, { path, elapsed }: SpikeAction): void {
+/** Puts a body where the approach has it, `elapsed` seconds after its start and before its takeoff. */
+export function followPath({ position, velocity }: Pick<PlayerState, 'position' | 'velocity'>, path: ApproachPath, elapsed: number): void {
   const next = path.findIndex((point) => point.at > elapsed);
   const from = path[next - 1];
   const to = path[next];
@@ -117,12 +119,13 @@ function followPath({ position, velocity }: PlayerState, { path, elapsed }: Spik
 }
 
 /** Lays out the slow, slow, fast rhythm: little ground at first, most of it in the long gathering stride. */
-function planApproach(
+export function planApproach(
   player: PlayerState,
   takeoff: THREE.Vector3,
-  tempo: SetTempo,
   groundSeconds: number,
-): SpikeAction['path'] {
+  { time, distance }: { time: number; distance: number }, // the shares of the first step
+  forwardSpeed: number, // of the jump
+): ApproachPath {
   const start: ApproachPoint = { at: 0, position: player.position.clone(), velocity: player.velocity.clone() };
   const toNet = new THREE.Vector3(0, 0, -sideSign(player.half));
   const run = new THREE.Vector3().subVectors(takeoff, start.position);
@@ -135,7 +138,6 @@ function planApproach(
   const plantPosition = takeoff.clone().addScaledVector(intoPlant, -plantDistance);
 
   const way = new THREE.Vector3().subVectors(plantPosition, start.position);
-  const { time, distance } = SPIKE.firstStep[tempo];
   const firstAt = plantAt * time;
   // Someone already running that way keeps some of their speed instead of braking for the slow step.
   const carried = way.lengthSq() > 1e-6 ? (start.velocity.dot(way) / way.lengthSq()) * firstAt * 0.55 : 0;
@@ -146,7 +148,7 @@ function planApproach(
     start,
     { at: firstAt, position: firstPosition, velocity: way.clone().multiplyScalar((1.2 * share) / firstAt) },
     { at: plantAt, position: plantPosition, velocity: way.clone().multiplyScalar((1 - share) / (plantAt - firstAt)) },
-    { at: groundSeconds, position: takeoff, velocity: toNet.multiplyScalar(SPIKE.jump.forwardSpeed) },
+    { at: groundSeconds, position: takeoff, velocity: toNet.multiplyScalar(forwardSpeed) },
   ];
 }
 

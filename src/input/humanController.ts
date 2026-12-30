@@ -1,3 +1,4 @@
+import { SERVE_TYPES } from '../gameplay/actionConfig';
 import { isBlockTime } from '../gameplay/block';
 import { steerCelebration } from '../gameplay/celebration';
 import { steerWalkBack } from '../gameplay/walkBack';
@@ -15,8 +16,9 @@ const KEY_BINDINGS: Record<PlayerRole, Record<string, ActionCommand>> = {
   spiker: { Space: 'receive', KeyL: 'dive', KeyJ: 'spike', KeyK: 'tip' },
 };
 
-/** With the ball in hand, the role does not matter. */
+/** With the ball in hand, the role does not matter. The type is locked once the ball goes up. */
 const SERVE_BINDINGS: Record<string, ActionCommand> = { KeyJ: 'serve' };
+const CHOOSE_SERVE_BINDINGS: Record<string, ActionCommand> = { ...SERVE_BINDINGS, KeyK: 'cycleServe' };
 
 /** After a point, while nobody can play the ball. */
 const PAUSE_BINDINGS: Record<string, ActionCommand> = { Space: 'skip' };
@@ -29,6 +31,8 @@ const DEFENSE_BINDINGS: Record<string, ActionCommand> = { Space: 'receive', KeyL
 export class HumanController {
   /** A movement key is held: the direction is the person's own, not the automatic way back after a point. */
   isSteering = false;
+  /** Off in the tutorial, whose lessons are about one serve at a time. */
+  canChooseServe = true;
 
   constructor(
     private readonly player: PlayerState,
@@ -63,7 +67,10 @@ export class HumanController {
     const { player, ball } = this;
     if (player.celebration?.isFinal) return {};
     if (player.celebration || player.walkBack) return PAUSE_BINDINGS;
-    if (player.action.kind === 'serve') return SERVE_BINDINGS;
+    if (player.action.kind === 'serve') {
+      const canChoose = this.canChooseServe && player.action.phase === 'hold' && SERVE_TYPES.length > 1;
+      return canChoose ? CHOOSE_SERVE_BINDINGS : SERVE_BINDINGS;
+    }
     if (isBlockTime(player, ball)) return DEFENSE_BINDINGS;
     return KEY_BINDINGS[dutyOf(player, ball)];
   }
