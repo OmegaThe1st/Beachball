@@ -40,7 +40,7 @@ export class KeyHints {
     const move: [string, string] = this.player.action.kind === 'serve' ? ['A D', 'Aim'] : ['WASD', 'Move'];
     const actions = Object.entries(this.controller.bindings()).map(([code, command]): [string, string] => [
       code.replace('Key', ''),
-      command === 'receive' && isThirdTouchNext(this.player, ball) ? 'Free ball' : LABELS[command],
+      this.labelOf(command, ball),
     ]);
     const hints = [move, ...actions, ['Esc', 'Pause']];
 
@@ -57,5 +57,12 @@ export class KeyHints {
         return row;
       }),
     );
+  }
+
+  private labelOf(command: ActionCommand, ball: BallState): string {
+    if (command === 'receive' && isThirdTouchNext(this.player, ball)) return 'Free ball';
+    const { action } = this.player;
+    if (command === 'serve' && action.kind === 'serve' && action.type === 'topspin') return 'Toss, jump, hit';
+    return LABELS[command];
   }
 }

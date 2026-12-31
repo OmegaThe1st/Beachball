@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { stepBall } from '../physics/ballPhysics';
-import { BallState, createBallState, launchBall } from '../physics/ballState';
-import { GRAVITY, MAX_SUBSTEP_SECONDS } from '../world/constants';
+import { BallState, createBallState, launchBall, pullOn } from '../physics/ballState';
+import { MAX_SUBSTEP_SECONDS } from '../world/constants';
 
 const SEARCH_STEP_SECONDS = 0.004;
 const MAX_FLIGHT_SECONDS = 5;
@@ -24,9 +24,10 @@ export function findClosestApproach(
   earliest: number,
   latest: number,
 ): ClosestApproach {
+  const pull = pullOn(ball);
   const offsetAt = (t: number, out: THREE.Vector3): THREE.Vector3 => {
     out.subVectors(ball.position, point).addScaledVector(ball.velocity, t).addScaledVector(pointVelocity, -t);
-    out.y -= 0.5 * GRAVITY * t * t;
+    out.y -= 0.5 * pull * t * t;
     return out;
   };
 
@@ -50,9 +51,10 @@ export function findClosestApproach(
  * null = its flight never gets that high.
  */
 export function secondsToFallTo(ball: BallState, height: number): number | null {
+  const pull = pullOn(ball);
   const rise = ball.velocity.y;
-  const underRoot = rise * rise + 2 * GRAVITY * (ball.position.y - height);
-  return underRoot < 0 ? null : (rise + Math.sqrt(underRoot)) / GRAVITY;
+  const underRoot = rise * rise + 2 * pull * (ball.position.y - height);
+  return underRoot < 0 ? null : (rise + Math.sqrt(underRoot)) / pull;
 }
 
 const rehearsal = createBallState({ x: 0, y: 0, z: 0 });
@@ -69,6 +71,7 @@ export function predictLanding(ball: BallState): THREE.Vector3 | null {
   rehearsal.isTouchingNet = ball.isTouchingNet;
   rehearsal.landing = null;
   launchBall(rehearsal, ball.velocity);
+  rehearsal.dip = ball.dip;
   for (let t = 0; t < MAX_FLIGHT_SECONDS; t += MAX_SUBSTEP_SECONDS) {
     stepBall(rehearsal, MAX_SUBSTEP_SECONDS);
     if (rehearsal.landing !== null) return rehearsal.position;

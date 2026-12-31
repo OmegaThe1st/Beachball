@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BALL_RADIUS, HALF_LENGTH, HALF_WIDTH } from '../world/constants';
+import { BALL_RADIUS, GRAVITY, HALF_LENGTH, HALF_WIDTH } from '../world/constants';
 
 /**
  * inFlight: in the air (including small bounces)
@@ -60,7 +60,13 @@ export interface BallState {
   landing: BallLanding | null;    // null until the first sand contact
   isOverCourt: boolean;           // live: is the ball above the court area right now
   float: BallFloat | null;        // null for a normal flight. Ends at the next hit, the net or the sand
+  dip: number;                    // extra pull downward (m/s^2) on a topspin serve. Ends like the float
   lastTouch: BallTouch | null;    // null until a player touches it. Physics ignores this
+}
+
+/** How hard the ball is pulled down right now. Everything that predicts its height has to use this, not GRAVITY. */
+export function pullOn({ dip }: BallState): number {
+  return GRAVITY + dip;
 }
 
 /**
@@ -83,6 +89,7 @@ export function createBallState(position: Point3, radius: number = BALL_RADIUS):
     landing: null,
     isOverCourt: isFootprintOverCourt(position.x, position.z, radius),
     float: null,
+    dip: 0,
     lastTouch: null,
   };
 }
@@ -97,6 +104,7 @@ export function resetBall(state: BallState, position: Point3): void {
   state.netContactCount = 0;
   state.landing = null;
   state.float = null;
+  state.dip = 0;
   state.lastTouch = null;
   state.isOverCourt = isFootprintOverCourt(position.x, position.z, state.radius);
 }
@@ -105,7 +113,7 @@ export function resetBall(state: BallState, position: Point3): void {
  * Gives the ball a new velocity and spin from wherever it is now. This is the one entry point
  * future gameplay (serve, set, spike...) will use: same physics, different numbers.
  * It does not clear the landing or net records; use resetBall for a fresh start.
- * The flight is a normal one. For a floating ball, set `float` afterwards.
+ * The flight is a normal one. For a floating or dipping ball, set `float` or `dip` afterwards.
  */
 export function launchBall(
   state: BallState,
@@ -116,4 +124,5 @@ export function launchBall(
   state.angularVelocity.set(angularVelocity.x, angularVelocity.y, angularVelocity.z);
   state.phase = 'inFlight';
   state.float = null;
+  state.dip = 0;
 }

@@ -48,7 +48,19 @@ const SPIKE_AIR: readonly Keyframe<AirName>[] = [
   { at: 0.75, hitHeight: 0.07, hitAhead: -0.08, otherHeight: 0.07, otherAhead: 0.08, sideways: 0.23, toeDown: 0.1 },
 ];
 /** The usual jump, for the poses above. */
-export const SPIKE_JUMP: JumpShape = { airSeconds: 0.756, kick: 1 };
+export const SPIKE_JUMP: JumpShape = { airSeconds: 0.756, kick: 1, keys: SPIKE_AIR };
+/**
+ * A jump serve, on the same clock: the heels go far back while the back arches, and as the arm comes through the legs
+ * swing out in front, one a little ahead of the other, before they reach down for the sand.
+ */
+export const SERVE_AIR: readonly Keyframe<AirName>[] = [
+  { at: 0, hitHeight: 0.14, hitAhead: -0.1, otherHeight: 0.14, otherAhead: 0.02, sideways: 0.16, toeDown: 0.9 },
+  { at: 0.18, hitHeight: 0.46, hitAhead: -0.44, otherHeight: 0.24, otherAhead: -0.26, sideways: 0.15, toeDown: 1.3 },
+  { at: 0.33, hitHeight: 0.62, hitAhead: -0.56, otherHeight: 0.38, otherAhead: -0.46, sideways: 0.16, toeDown: 1.5 },
+  { at: 0.46, hitHeight: 0.32, hitAhead: -0.2, otherHeight: 0.2, otherAhead: 0, sideways: 0.17, toeDown: 1 },
+  { at: 0.58, hitHeight: 0.13, hitAhead: 0.26, otherHeight: 0.13, otherAhead: 0.4, sideways: 0.18, toeDown: 0.35 },
+  { at: 0.75, hitHeight: 0.07, hitAhead: 0.02, otherHeight: 0.07, otherAhead: 0.16, sideways: 0.23, toeDown: 0 },
+];
 const LEAVE_SAND_SECONDS = 0.12; // the feet ease from where they took off into the poses above
 
 // The jump of a block: the legs hang down, knees a little bent in the middle, toes pointing.
@@ -84,6 +96,7 @@ interface Stride {
 export interface JumpShape {
   airSeconds: number;
   kick: number;
+  keys: readonly Keyframe<AirName>[];
 }
 
 interface SpikeFootwork {
@@ -135,6 +148,7 @@ export class Footwork {
   private isInAir = false;
   private isBlocking = false; // in the jump of a block
   private strides: [Stride[], Stride[]] = [[], []]; // per foot, in order
+  private readonly takeoff = new THREE.Vector3(); // the one they were planned for
 
   update(input: FootworkInput, deltaSeconds: number): void {
     if (!this.isPlaced || this.feet[LEFT].world.distanceTo(input.position) > MOVED_AWAY) {
@@ -232,12 +246,14 @@ export class Footwork {
       const wasRunning = this.isRunning;
       this.isRunning = false;
       this.strides = planStrides(input, spike);
+      this.takeoff.copy(spike.takeoff);
       for (const foot of this.feet) {
         foot.step = null;
         foot.stride = null;
         if (!wasRunning) foot.runVelocity.set(0, 0, 0);
       }
     }
+    if (!this.isInAir && this.takeoff.distanceToSquared(spike.takeoff) > 1e-6) this.moveTakeoff(spike.takeoff, time);
     if (time >= 0 && !this.isInAir) {
       this.isInAir = true;
       for (const foot of this.feet) foot.step = startFrom(foot, spike.takeoff);
@@ -267,6 +283,22 @@ export class Footwork {
       }
       placeStridingFoot(foot, foot.step, stride, time, input, spike.takeoff);
     }
+  }
+
+  /** The player jumps earlier than planned: a planted foot stays where it is, the others head for the new place. */
+  private moveTakeoff(takeoff: THREE.Vector3, time: number): void {
+    for (const index of [LEFT, RIGHT]) {
+      const foot = this.feet[index];
+      const stride = this.strides[index].filter(({ from }) => from <= time).pop();
+      if (!stride) continue;
+      const isPlanted = time >= stride.to;
+      const place = isPlanted ? foot.world.clone().sub(takeoff).setY(ANKLE_HEIGHT) : stride.place;
+      const next: Stride = { ...stride, place, from: isPlanted ? stride.from : time };
+      this.strides[index] = this.strides[index].map((each) => (each === stride ? next : each));
+      foot.stride = next;
+      foot.step = startFrom(foot, takeoff);
+    }
+    this.takeoff.copy(takeoff);
   }
 
   /** Straight up from wherever the feet stood, and back down into the usual stance. */
@@ -384,10 +416,10 @@ function placeAirborneFoot(
   isHitSide: boolean,
   time: number,
   input: FootworkInput,
-  { airSeconds, kick }: JumpShape,
+  { airSeconds, kick, keys }: JumpShape,
 ): void {
   const poseTime = (time * SPIKE_JUMP.airSeconds) / airSeconds;
-  const read = (name: AirName): number => sampleKeyframes(SPIKE_AIR, name, poseTime);
+  const read = (name: AirName): number => sampleKeyframes(keys, name, poseTime);
   const height = THREE.MathUtils.lerp(ANKLE_HEIGHT, read(isHitSide ? 'hitHeight' : 'otherHeight'), kick);
   const ahead = read(isHitSide ? 'hitAhead' : 'otherAhead') * kick;
   const eased = THREE.MathUtils.smoothstep(time, 0, LEAVE_SAND_SECONDS);

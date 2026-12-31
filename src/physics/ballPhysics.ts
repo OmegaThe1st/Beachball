@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import {
   BOUNCE_CUTOFF_SPEED,
-  GRAVITY,
   MAX_STEP_DISTANCE_FACTOR,
   MAX_SUBSTEPS_PER_FRAME,
   MAX_SUBSTEP_SECONDS,
@@ -17,10 +16,9 @@ import {
   SAND_SPIN_RETENTION,
   SETTLE_SPEED,
 } from '../world/constants';
-import { BallFloat, BallState, isFootprintOverCourt } from './ballState';
+import { BallFloat, BallState, isFootprintOverCourt, pullOn } from './ballState';
 
 // Reused every step to avoid creating garbage objects.
-const gravityVector = new THREE.Vector3(0, -GRAVITY, 0);
 const acceleration = new THREE.Vector3();
 const contactNormal = new THREE.Vector3();
 const tangentVelocity = new THREE.Vector3();
@@ -77,14 +75,18 @@ function substep(state: BallState, dt: number): void {
 
   collideWithNet(state, zBeforeMove);
   collideWithSand(state, dt);
-  if (state.isTouchingNet || state.landing !== null) state.float = null;
+  if (state.isTouchingNet || state.landing !== null) {
+    state.float = null;
+    state.dip = 0;
+  }
 
   state.isOverCourt = isFootprintOverCourt(state.position.x, state.position.z, state.radius);
 }
 
-/** Total acceleration on the ball: gravity, and the sideways push of a floating serve. */
-function computeAcceleration({ float }: BallState, out: THREE.Vector3): THREE.Vector3 {
-  out.copy(gravityVector);
+/** Total acceleration on the ball: gravity, the dip of a topspin serve, and the sideways push of a floating one. */
+function computeAcceleration(state: BallState, out: THREE.Vector3): THREE.Vector3 {
+  out.set(0, -pullOn(state), 0);
+  const { float } = state;
   if (float && float.elapsed >= float.start) {
     out.x = float.strength * Math.sin(float.rate * (float.elapsed - float.start) + float.phase);
   }

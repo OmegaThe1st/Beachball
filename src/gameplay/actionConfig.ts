@@ -203,7 +203,7 @@ export const TIP = {
 } as const;
 
 /** The serves a player can choose from, in the order the key goes through them. */
-export const SERVE_TYPES = ['standing', 'jumpFloat'] as const;
+export const SERVE_TYPES = ['standing', 'jumpFloat', 'topspin'] as const;
 export type ServeType = (typeof SERVE_TYPES)[number];
 
 /**
@@ -215,12 +215,18 @@ export const SERVE = {
   holdLimitSeconds: 8,  // in a match: after this long with the ball in hand it is tossed by itself
   showLimitSeconds: 3,  // the server sees the last part of it counting down
 
-  start: { x: 1, behindLine: { standing: 0.75, jumpFloat: 1.9 } },
+  start: { x: 1, behindLine: { standing: 0.75, jumpFloat: 1.9, topspin: 2.6 } },
   stepBack: { rate: 6, maxSpeed: 2.6 }, // after choosing another serve: per second and m/s, to where that one starts
   movementScale: 0.5, // along the baseline, with the ball in hand
 
   hold: { side: -0.1, forward: 0.42, height: 1.08 },
   release: { side: -0.08, forward: 0.44, height: 1.5 },
+  // A topspin serve is tossed with the hitting hand: from low at the knees to far up in front.
+  topspinHands: {
+    hold: { side: 0.12, forward: 0.5, height: 0.76 },
+    release: { side: 0.16, forward: 0.58, height: 1.82 },
+    rate: 9, // per second: how quickly the ball goes there after choosing this serve
+  },
   liftSeconds: 0.3,   // the hand carries the ball from hold to release
   tossHeight: 3.05,   // top of the toss. Higher = more time to judge it, but a faster ball to hit
   step: { from: 0.25, seconds: 0.34, distance: 0.3 }, // into the court, in seconds from the release
@@ -234,6 +240,9 @@ export const SERVE = {
   // `floats`: how hard the swerve pushes (m/s^2) after a perfect hit and after any other clean one. 0 = flies straight.
   // `flightSeconds`: to the sand. A poor contact is a slow, easy ball. A flatter one than the net allows is slowed down.
   // `angle`: meters sideways that holding A or D at contact moves the landing.
+  // `dip`: extra pull downward (m/s^2) from topspin, on top of gravity. It is what lets a fast ball come down inside.
+  // `long`: the worst early press sends it this many meters too deep. 0 = an early press clips the tape instead.
+  // `spin`: radians per second, visual only. A float hardly turns.
   shots: {
     standing: {
       timing: { tooLate: -0.06, perfectFrom: 0.02, perfectTo: 0.13, tooEarly: 0.32 },
@@ -241,6 +250,9 @@ export const SERVE = {
       floats: { perfect: 10, clean: 0 },
       flightSeconds: { best: 1, worst: 1.35 },
       angle: 2.2,
+      dip: 0,
+      long: 0,
+      spin: 0.5,
     },
     jumpFloat: {
       timing: { tooLate: -0.06, perfectFrom: 0.03, perfectTo: 0.12, tooEarly: 0.28 },
@@ -248,20 +260,61 @@ export const SERVE = {
       floats: { perfect: 14, clean: 6 },
       flightSeconds: { best: 0.9, worst: 1.3 },
       angle: 2.6,
+      dip: 0,
+      long: 0,
+      spin: 0.5,
+    },
+    topspin: {
+      timing: { tooLate: -0.06, perfectFrom: 0.04, perfectTo: 0.11, tooEarly: 0.2 },
+      perfect: { from: 0.055, to: 0.095 },
+      floats: { perfect: 0, clean: 0 },
+      flightSeconds: { best: 0.7, worst: 1.1 },
+      angle: 3,
+      dip: 8,
+      long: 4,
+      spin: 40,
     },
   },
   qualityAtTimingEdge: 0.25,
   bestWithoutPerfect: 0.85, // quality of a clean serve that is not perfect
 
-  // The jump float of the beach: a few steps with a low toss on the way, and a small hop, because sand gives little
-  // back. The feet leave it behind the line and come down in the court. The ball is hit at the top of the hop.
-  jump: {
-    groundSeconds: 0.74,    // from the press to takeoff, the lift of the ball included
-    firstStep: { time: 0.5, distance: 0.34 }, // as in SPIKE
-    takeoffBehindLine: 0.2,
-    height: 0.5,
-    forwardSpeed: 1.4,
-    recoverySeconds: 0.25,  // the landing sinks into the sand
+  landingSpeedKept: 0.8, // after a jump serve: the body carries on into the court for a moment
+
+  // The jump serves of the beach: a few steps and a low jump, because sand gives little back. The feet leave it behind
+  // the line and come down in the court. The ball is meant to be hit at the top.
+  jumps: {
+    jumpFloat: {
+      groundSeconds: 0.74,    // from the first press to takeoff, the lift of the ball included
+      firstStep: { time: 0.5, distance: 0.34 }, // as in SPIKE
+      takeoffBehindLine: 0.2,
+      height: 0.5,
+      forwardSpeed: 1.4,
+      recoverySeconds: 0.25,  // the landing sinks into the sand
+      press: null,            // the jump comes by itself
+    },
+    // A high toss, a longer run and a real jump, still lower than a spike's. The player presses for the jump.
+    topspin: {
+      groundSeconds: 1,
+      firstStep: { time: 0.5, distance: 0.34 },
+      takeoffBehindLine: 0.2,
+      height: 0.8,
+      forwardSpeed: 1.6,
+      recoverySeconds: 0.3,
+      press: {
+        best: 0.13,      // the best press is this many seconds before the approach would leave the sand
+        slowFrom: 0.17,  // without a press, the body starts slowing down this long before that...
+        slowSeconds: 0.09, // ...softly, into a crouch that waits. More = softer
+        push: 0.15,      // from the press to the feet leaving the sand, wherever the run-up is
+        spare: 0.02,     // how much later than the approach alone the best press takes off
+        early: 0.4,      // a press up to this long before the best one cuts the run-up short. Before that it does nothing
+        landingMargin: 0.03, // but the jump is never so early that the ball only comes down after it
+        airSpeed: { from: 0.6, to: 3 }, // m/s forward in the air: as much as it takes to get under the ball
+        late: 0.2,       // this long after it, the chance is gone: only a small hop
+        good: 0.1,       // either way: shown in green
+        hopHeight: 0.12,
+        lowDip: 0.5,     // share of the dip left when the ball is hit as low as from the sand. All of it at the full height
+      },
+    },
   },
 
   minSwingSeconds: 0.05,
@@ -286,7 +339,6 @@ export const SERVE = {
   // clear it, aimed at this depth (which the tape then changes).
   graze: { overlap: 0.06, depth: 3 },
   lateDrop: 4,        // the worst late press sends the ball down this much faster (m/s), into the net
-  spin: 0.5,          // radians per second: a float hardly turns. Visual only
 } as const;
 
 /**
@@ -392,6 +444,7 @@ export interface CpuSkill {
   reactionSeconds: { spike: number; tip: number; block: number };
   readError: number; // meters: how far off a spike's possible spot it may stand, either way. The main dial for how many it digs
   floatError: number; // meters: how far off it may judge a floating serve, either way. The main dial for how strong one is
+  dipError: number;   // meters: how far off it may judge a topspin serve, sideways and in depth. The main dial for how strong one is
   block: {
     chance: number;      // otherwise it stays back and defends
     lineUpError: number; // meters, either way
@@ -417,6 +470,7 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
     reactionSeconds: { spike: 0.26, tip: 0.5, block: 0.28 },
     readError: 2.6,
     floatError: 1.8,
+    dipError: 2.2,
     block: { chance: 0.5, lineUpError: 0.7, jumpError: 0.4 },
     receiveError: 0.12, // much more than this and it misses the receive altogether, so every serve is an ace
     diveError: 0.13,
@@ -430,6 +484,7 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
     reactionSeconds: { spike: 0.14, tip: 0.4, block: 0.18 },
     readError: 1.8,
     floatError: 1.5,
+    dipError: 1.9,
     block: { chance: 0.85, lineUpError: 0.45, jumpError: 0.26 },
     receiveError: 0.1,
     diveError: 0.09,
@@ -443,6 +498,7 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
     reactionSeconds: { spike: 0.09, tip: 0.32, block: 0.12 },
     readError: 1.1,
     floatError: 1.2,
+    dipError: 1.5,
     block: { chance: 0.95, lineUpError: 0.25, jumpError: 0.15 },
     receiveError: 0.05,
     diveError: 0.05,
@@ -593,6 +649,7 @@ export const TUTORIAL_CPU_SKILL: CpuSkill = {
   ...CPU_SKILL.medium,
   readError: 0,
   floatError: 0,
+  dipError: 0,
   block: { chance: 0, lineUpError: 0, jumpError: 0 },
   receiveError: 0,
   diveError: 0,

@@ -62,8 +62,8 @@ export class CpuController {
   /** What it makes of the attack that began with this pass. `guess` picks the shot to block. */
   private blocking: { pass: BallTouch; isOn: boolean; guess: number; errorX: number; hold: number; jumpError: number } | null =
     null;
-  /** How far to the side it misjudges this floating serve, in world x. */
-  private floatRead: { serve: BallTouch; errorX: number } | null = null;
+  /** How it misjudges this serve: to the side and in depth, from -1 to 1. */
+  private serveRead: { serve: BallTouch; x: number; z: number } | null = null;
   // How far off the next presses will be, from -1 to 1. Drawn again after each press.
   private receiveError = randomError();
   private diveError = randomError();
@@ -144,19 +144,24 @@ export class CpuController {
     if (time === null || time < RECEIVE.timing.tooLate || !this.isComing()) return null;
 
     const spot = this.underBall(time);
-    spot.x += this.misreadFloat();
+    this.misreadServe(spot);
     if (!this.isMine(spot, time)) return null;
     return this.play(spot, time);
   }
 
-  /** The swerve of a floating serve is hard to judge, so the player stands a little off to one side. Other balls are read exactly. */
-  private misreadFloat(): number {
-    const { lastTouch, float } = this.ball;
-    if (lastTouch === null || float === null) return 0;
-    if (this.floatRead?.serve !== lastTouch) {
-      this.floatRead = { serve: lastTouch, errorX: this.skill.floatError * randomError() };
-    }
-    return this.floatRead.errorX * (float.strength / SERVE.shots.standing.floats.perfect); // a weaker swerve fools it less
+  /**
+   * The swerve of a floating serve and the dip of a topspin one are hard to judge, so the player stands a little off:
+   * to one side for a float, all around for a dip. A weaker swerve or dip fools it less. Other balls are read exactly.
+   */
+  private misreadServe(spot: THREE.Vector3): void {
+    const { lastTouch, float, dip } = this.ball;
+    if (lastTouch === null || (float === null && dip === 0)) return;
+    if (this.serveRead?.serve !== lastTouch) this.serveRead = { serve: lastTouch, x: randomError(), z: randomError() };
+    const { floatError, dipError } = this.skill;
+    if (float) spot.x += this.serveRead.x * floatError * (float.strength / SERVE.shots.standing.floats.perfect);
+    const dipShare = dip / SERVE.shots.topspin.dip;
+    spot.x += this.serveRead.x * dipError * dipShare;
+    spot.z += this.serveRead.z * dipError * dipShare;
   }
 
   private isStillReacting(): boolean {

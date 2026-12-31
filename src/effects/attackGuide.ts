@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RECEIVE, SERVE, SPIKE } from '../gameplay/actionConfig';
 import { secondsToFallTo } from '../gameplay/ballPrediction';
 import { PlayerState, ServeAction, SpikeAction, dutyOf } from '../gameplay/playerState';
-import { secondsUntilServeHit } from '../gameplay/serve';
+import { secondsUntilServeHit, secondsUntilServeJump } from '../gameplay/serve';
 import {
   approachStart,
   availableSet,
@@ -60,7 +60,7 @@ export class AttackGuide {
     if (ball.landing !== null) return;
     if (player.action.kind === 'spike') {
       if (this.showAttack) this.guideHit(player, player.action, ball, camera);
-    } else if (player.action.kind === 'serve') this.guideServe(player.action, ball, camera);
+    } else if (player.action.kind === 'serve') this.guideServe(player, player.action, ball, camera);
     else if (this.guideReceive(player, ball, camera)) return;
     else if (this.showAttack && dutyOf(player, ball) === 'spiker') this.guideApproach(player, ball);
   }
@@ -101,9 +101,17 @@ export class AttackGuide {
   /**
    * Closes on the middle of the perfect window; green through the whole clean one. Lead is as in the serve. For a jump
    * serve that is just before the top of the jump, because the arm needs a moment to get to the ball.
+   * When the jump needs a press, a ring on the sand around the player closes on that one first.
    */
-  private guideServe(action: ServeAction, ball: BallState, camera: THREE.Camera): void {
+  private guideServe(player: PlayerState, action: ServeAction, ball: BallState, camera: THREE.Camera): void {
     if (action.phase !== 'toss' || action.swing !== null) return;
+    const untilJump = secondsUntilServeJump(action);
+    if (untilJump !== null) {
+      if (untilJump > CLOSING_SECONDS) return;
+      this.approachRing.position.set(player.position.x, this.approachRing.position.y, player.position.z);
+      closeRing(this.approachRing, 1, untilJump, Math.abs(untilJump) <= SERVE.jumps.topspin.press.good);
+      return;
+    }
     const lead = secondsUntilServeHit(action, ball);
     const { timing, perfect } = SERVE.shots[action.type];
     const { tooLate, perfectFrom, perfectTo } = timing;

@@ -68,11 +68,30 @@ export interface SpikeAction {
   swing: Swing | null; // null until the second press. One per jump
 }
 
-/** The run-up and jump of a serve, with the same steps as a spike. Its clock starts at the first press. */
+/** From the press for a jump to the feet leaving the sand. Times are on the serve's clock. */
+export interface ServeLeap {
+  at: number;
+  takeoffAt: number;
+  bodyTime: number; // how far the approach had come (see bodyClock), and how fast it was going
+  bodyRate: number;
+  position: THREE.Vector3;
+  velocity: THREE.Vector3;
+}
+
+/**
+ * The run-up and jump of a serve, with the same steps as a spike. Its clock starts at the first press.
+ * A topspin serve needs a press to jump: until it comes, the body slows down into its crouch.
+ */
 export interface ServeJump {
   groundSeconds: number;
   path: ApproachPath;
   takeoff: THREE.Vector3;
+  forwardSpeed: number;
+  jumpSpeed: number;   // upward, at takeoff
+  hitAt: number;       // seconds from the toss leaving the hand to the planned contact
+  needsPress: boolean; // the player has to press for the jump, and has not yet
+  leap: ServeLeap | null; // the push off the sand after that press
+  isHop: boolean;      // the press never came: only a small hop
 }
 
 /**

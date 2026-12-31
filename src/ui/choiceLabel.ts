@@ -8,7 +8,7 @@ import { POSITION_COLOR, TEMPO_COLOR } from './setChoicePanel';
 
 const BESIDE = { x: 0.6, y: 1.3 }; // meters from the feet: next to the body, so it never covers the ball overhead
 
-const SERVE_NAMES: Record<ServeType, string> = { standing: 'Float', jumpFloat: 'Jump float' };
+const SERVE_NAMES: Record<ServeType, string> = { standing: 'Float', jumpFloat: 'Jump float', topspin: 'Topspin' };
 
 /**
  * The chosen set in two words, right beside the human, so nobody has to look away from the court to read it.
