@@ -47,6 +47,7 @@ import { ScreenFade } from './ui/screenFade';
 import { TimingLabel } from './ui/timingLabel';
 import { createSoundControl } from './ui/soundControl';
 import { createGraphicsControl } from './ui/graphicsControl';
+import { PerformanceDisplay } from './ui/performanceDisplay';
 import { createBallState } from './physics/ballState';
 import { stepBall } from './physics/ballPhysics';
 import type { DebugTools } from './debug/installDebug';
@@ -191,6 +192,13 @@ let guestGame: GuestGame | null = null;
 let guestStart: { you: number; roles: PlayerRole[] } | null = null;
 let pickedRole: PlayerRole = 'setter';
 
+/** FPS and ping. A guest has a connection as soon as it is in the lobby, the host one per guest. */
+const performanceDisplay = new PerformanceDisplay(() => {
+  if (session === null) return [];
+  if (session.isHost) return session.roundTrips;
+  return session.isConnected ? [session.roundTrip] : [];
+});
+
 function lobbyView(): LobbyView | null {
   if (session === null) return null;
   if (session.isHost) {
@@ -316,14 +324,14 @@ const showcaseDrag = new ShowcaseDrag(menu.surface, () => mode === null && menu.
 const loadingScreen = new LoadingScreen();
 const LOADING_MIN_MS = 2000; // the loading screen is shown at least this long, from when it starts to fade in
 
-/** Sound, full screen where the browser allows it, and graphics. Shown at the bottom of every menu screen. */
+/** Sound, full screen where the browser allows it, graphics, and the FPS and ping displays. Shown at the bottom of every menu screen. */
 function settingsRow(): HTMLElement {
   const row = createSoundControl(sounds);
   const fullscreen = createFullscreenButton();
   if (fullscreen) row.append(fullscreen);
   const settings = document.createElement('div');
   settings.className = 'menu-options';
-  settings.append(row, createGraphicsControl(graphics));
+  settings.append(row, createGraphicsControl(graphics), performanceDisplay.controls);
   return settings;
 }
 
@@ -463,7 +471,7 @@ startGameLoop(
       }
     } else if (guestGame) {
       humanController.update();
-      guestGame.sendInput(human, humanController.isSteering);
+      guestGame.steerOwn(human, humanController.isSteering, realDeltaSeconds);
     } else if (hostGame) {
       humanController.update();
       const others = [[teammate, cpuController], [opponent, opponentController], [opponentSetter, opponentSetterController]] as const;
@@ -542,6 +550,9 @@ startGameLoop(
     for (const { state } of players) state.commands.endFrame(deltaSeconds);
     input.endFrame(); // clear "just pressed / just released" for the next frame
   },
-  () => renderer.render(scene, activeCamera()),
+  () => {
+    renderer.render(scene, activeCamera());
+    performanceDisplay.countFrame();
+  },
   () => mode === 'online', // the others play on, and for them the host's tab is the game
 );

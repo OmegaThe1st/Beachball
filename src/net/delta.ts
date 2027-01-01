@@ -2,8 +2,8 @@ import type { Encoded } from './snapshot';
 
 /**
  * Sends only what changed between two snapshots. It works on the plain encoded data, so nothing else has to know:
- * the guest rebuilds the full snapshot before decoding it. Messages arrive in order and none are lost, so both
- * sides always compare with the same previous snapshot.
+ * the guest rebuilds the full snapshot before decoding it. Snapshots may be lost, so the host compares with the last one
+ * that the guest said it has.
  *
  * null: nothing changed. [0, value]: a new value. [1, changes by key, removed keys]: an object or array of which
  * only some parts changed.

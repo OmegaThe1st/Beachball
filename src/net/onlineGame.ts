@@ -7,12 +7,15 @@ import { isLandingDive } from '../gameplay/dive';
 import { ContactEvent, PlayerState, wrapAngle } from '../gameplay/playerState';
 import { steerWalkBack } from '../gameplay/walkBack';
 import { BallState } from '../physics/ballState';
-import { OnlineGuest, OnlineHost } from './online';
+import { OnlineGuest, OnlineHost, ReceivedSnapshot } from './online';
+import { OwnPrediction } from './prediction';
 import { Encoded, SnapshotDecoder, SnapshotEncoder } from './snapshot';
 
 const SNAPSHOTS_PER_SECOND = 30;
-/** A guest's press can arrive this late at most; later ones still count, as if this old. */
-const MAX_PRESS_AGE = 0.3;
+/** When the next snapshot is late, everything goes on the way it was going for this long at most. */
+const MAX_BRIDGED_MS = 60;
+/** A guest repeats its input this often even without a change, because any message may get lost. */
+const INPUTS_PER_SECOND = 30;
 /** Anything that moved further than this between two snapshots was placed there, so it does not slide. */
 const TELEPORT_DISTANCE = 2.5;
 
@@ -50,20 +53,18 @@ export class HostGame {
 
   /** Writes the commands of a guest's player: before the actions, like any controller. */
   steer(player: PlayerState): void {
-    const remote = this.session.inputOf(this.players.indexOf(player));
-    if (!remote) {
+    const input = this.session.inputOf(this.players.indexOf(player));
+    if (!input) {
       player.commands.moveX = player.commands.moveZ = 0;
       return;
     }
-    const { input, roundTrip } = remote;
     const { commands } = player;
     commands.moveX = input.x;
     commands.moveZ = input.z;
     commands.isHoldingBlock = input.block;
-    // The guest pressed while looking at a picture about one round trip old, and one snapshot behind on top.
-    const age = Math.min(roundTrip + 1 / SNAPSHOTS_PER_SECOND, MAX_PRESS_AGE);
-    commands.allowance = age;
-    for (const press of input.presses.splice(0)) commands.press(press, age);
+    // The guest pressed while looking at an old picture, so the presses arrive aged by just as much.
+    commands.allowance = input.delay;
+    for (const { command, age } of input.presses.splice(0)) commands.press(command, age);
     // Between rallies the player joins the celebration and walks back, unless the guest steers.
     const isSteering = input.x !== 0 || input.z !== 0;
     if (player.celebration && !isSteering) steerCelebration(player);
@@ -90,8 +91,8 @@ export class HostGame {
         m: encoder.fields(this.match),
         a: this.players.map(({ commands }) => Math.round(commands.moveX * 10) / 10),
       };
-      const events = this.events.splice(0).map(({ player, contact }) => [player, encoder.value(contact)]);
-      this.session.sendSnapshot(state as unknown as Encoded, events);
+      const events = this.events.splice(0).map(({ player, contact }) => [player, encoder.standalone(contact)]);
+      this.session.sendSnapshot(state as unknown as Encoded, events as Encoded[]);
     }
     if (this.match.isOver && !this.sentStats) {
       this.sentStats = true;
@@ -131,7 +132,8 @@ function clocksOf({ action, celebration }: PlayerState): Clock[] {
 
 /**
  * A guest's part of an online game, each frame: applies the snapshots from the host to this machine's copy of the
- * game, moving players and ball smoothly between them, and sends the local player's commands.
+ * game, moving players and ball smoothly between them, and sends the local player's commands. It shows the moment
+ * that `playback.ts` picks, a little behind the host; only its own player runs ahead of that (`prediction.ts`).
  * `players` are in this machine's order: 0 is the player it controls, 1 its teammate, 2 and 3 the other team.
  */
 export class GuestGame {
@@ -145,11 +147,18 @@ export class GuestGame {
   private readonly yawFrom = [0, 0, 0, 0];
   private readonly yawTo = [0, 0, 0, 0];
   private clocks: ClockSlide[] = [];
-  private sinceSnapshot = 0;
-  private interval = 1 / SNAPSHOTS_PER_SECOND;
   private hasSnapshot = false;
   private wasOver = false;
   private sentInput = '';
+  private sinceInput = 0;
+  /** Snapshots whose moment has not come yet. */
+  private readonly waiting: ReceivedSnapshot[] = [];
+  /** The moments the slides go from and to, on the host's clock. */
+  private slideFrom = 0;
+  private slideTo = 0;
+  private readonly own = new OwnPrediction();
+  /** Where the snapshots have the own player, which is drawn somewhere else. */
+  private readonly ownShown = { position: new THREE.Vector3(), velocity: new THREE.Vector3(), yaw: 0 };
 
   constructor(
     private readonly session: OnlineGuest,
@@ -176,13 +185,42 @@ export class GuestGame {
     onDiveLanding: (player: PlayerState) => void,
   ): void {
     const diveBefore = this.local.map(({ action }) => (action.kind === 'dive' ? { action, elapsed: action.elapsed } : null));
+    const { ownShown, slides, waiting } = this;
+    const { playback } = this.session;
+    const own = this.local[this.you];
+    if (this.hasSnapshot) {
+      own.position.copy(ownShown.position);
+      own.velocity.copy(ownShown.velocity);
+      own.yaw = ownShown.yaw;
+    }
+
     const arrived = this.session.snapshots.splice(0);
-    if (arrived.length > 0) this.receive(arrived, onContact);
+    waiting.push(...arrived);
+    if (arrived.length > 0) this.readOwnTruth();
+    const shownBefore = playback.playhead ?? 0;
+    playback.advance(realDeltaSeconds * 1000, performance.now());
+    const shown = playback.playhead;
+    if (shown === null) return;
+    // The next snapshot is where things go once the moment of the last one is reached.
+    const due: ReceivedSnapshot[] = [];
+    while (waiting.length > 0 && (!this.hasSnapshot || shown >= this.slideTo)) {
+      const next = waiting.shift() as ReceivedSnapshot;
+      due.push(next);
+      if (due.length === 1) this.slideFrom = Math.min(shownBefore, this.slideTo + MAX_BRIDGED_MS);
+      this.slideTo = next.sentAt;
+      if (!this.hasSnapshot) break;
+    }
+    if (due.length > 0) this.receive(due, onContact);
     if (!this.hasSnapshot) return;
 
-    this.sinceSnapshot += realDeltaSeconds; // after a new snapshot too, so that its first frame already moves
-    const share = Math.min(this.sinceSnapshot / Math.max(this.interval, 1e-3), 1);
-    for (const { current, from, to } of this.slides) current.lerpVectors(from, to, share);
+    const share = THREE.MathUtils.clamp((shown - this.slideFrom) / Math.max(this.slideTo - this.slideFrom, 1e-3), 0, 1);
+    for (const { current, from, to } of slides) current.lerpVectors(from, to, share);
+    const bridged = THREE.MathUtils.clamp(shown - this.slideTo, 0, MAX_BRIDGED_MS) / 1000;
+    for (let index = 0; bridged > 0 && index < slides.length; index += 2) {
+      if (index === slides.length - 2 && this.ball.phase !== 'inFlight') continue; // the hands move it, not its speed
+      const position = slides[index].current.addScaledVector(slides[index + 1].to, bridged);
+      position.y = Math.max(position.y, 0);
+    }
     for (const { target, key, from, to } of this.clocks) target[key] = from + (to - from) * share;
     this.local.forEach((player, index) => {
       player.yaw = this.yawFrom[index] + wrapAngle(this.yawTo[index] - this.yawFrom[index]) * share;
@@ -191,11 +229,35 @@ export class GuestGame {
       if (action.kind !== 'dive') return;
       if (isLandingDive(player, action.elapsed - (before?.action === action ? before.elapsed : 0))) onDiveLanding(player);
     });
+    ownShown.position.copy(own.position);
+    ownShown.velocity.copy(own.velocity);
+    ownShown.yaw = own.yaw;
+  }
+
+  /** What the newest snapshot says about the own player, long before its moment is shown. */
+  private readOwnTruth(): void {
+    const { inputUntil, newest } = this.session;
+    const player = (newest as unknown as Snapshot | null)?.p[this.you] as { [key: string]: Encoded } | undefined;
+    if (!player || inputUntil === null) return;
+    const sign = this.isTurned ? -1 : 1;
+    const vector = (value: Encoded): THREE.Vector3 => {
+      const [x, y, z] = (value as { $v: [number, number, number] }).$v;
+      return new THREE.Vector3(sign * x, y, sign * z);
+    };
+    const action = (player.action as { f?: { kind?: string; phase?: string } } | null)?.f;
+    const isRunning = action?.kind === 'free' || action?.kind === 'recover' || (action?.kind === 'set' && action.phase === 'ready');
+    this.own.setTruth({
+      position: vector(player.position),
+      velocity: vector(player.velocity),
+      movementScale: player.movementScale as number,
+      isRunning,
+      inputUntil,
+    });
   }
 
   /** Takes over the newest state, to be reached smoothly from what is drawn now. */
   private receive(
-    arrived: { state: Encoded; events: Encoded }[],
+    arrived: ReceivedSnapshot[],
     onContact: (player: PlayerState, contact: ContactEvent) => void,
   ): void {
     const { ball, decoder, local, match, slides } = this;
@@ -238,28 +300,30 @@ export class GuestGame {
       return drawn?.key === key && drawn.value < to ? [{ target, key, from: drawn.value, to }] : [];
     });
 
-    if (this.hasSnapshot) this.interval += (Math.min(this.sinceSnapshot / arrived.length, 0.2) - this.interval) * 0.1;
-    this.sinceSnapshot = 0;
     this.hasSnapshot = true;
     if (this.wasOver && !match.isOver) this.session.stats = null; // a rematch: the old counts are not its result
     this.wasOver = match.isOver;
   }
 
   /**
-   * After the local controller wrote the commands: sends them to the host, if anything changed, and empties the
-   * local queue. Without `isSteering` the movement is the automatic one after a point, which the host does itself.
+   * After the local controller wrote the commands: sends them to the host, at once if anything changed, empties the
+   * local queue and lets the own player run. Without `isSteering` the movement is the automatic one after a point,
+   * which the host does itself.
    */
-  sendInput(player: PlayerState, isSteering: boolean): void {
+  steerOwn(player: PlayerState, isSteering: boolean, realDeltaSeconds: number): void {
     const { commands } = player;
     const sign = this.isTurned ? -1 : 1; // back to the host's directions
     const presses: ActionCommand[] = commands.waiting.filter(({ age }) => age === 0).map(({ command }) => command);
     commands.clearQueue();
-    const x = isSteering ? sign * commands.moveX : 0;
-    const z = isSteering ? sign * commands.moveZ : 0;
+    const x = isSteering ? commands.moveX : 0;
+    const z = isSteering ? commands.moveZ : 0;
+    if (this.hasSnapshot) this.own.update(player, this.ball, x, z, realDeltaSeconds, performance.now());
     const input = `${x} ${z} ${commands.isHoldingBlock}`;
-    if (input === this.sentInput && presses.length === 0) return;
+    this.sinceInput += realDeltaSeconds;
+    if (input === this.sentInput && presses.length === 0 && this.sinceInput < 1 / INPUTS_PER_SECOND) return;
     this.sentInput = input;
-    this.session.sendInput(x, z, commands.isHoldingBlock, presses);
+    this.sinceInput = 0;
+    this.session.sendInput(sign * x, sign * z, commands.isHoldingBlock, presses);
   }
 
   /** The match counts, once the host sent them at the end. */

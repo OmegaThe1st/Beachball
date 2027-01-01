@@ -53,6 +53,15 @@ export class SnapshotEncoder {
     return { $o: id, f: value instanceof BallReturn ? {} : this.fields(value) };
   }
 
+  /** A value that can be read without the rest of the snapshot, so it can also be sent along with a later one. */
+  standalone(value: unknown): Encoded {
+    const { seen } = this;
+    this.seen = new Set();
+    const encoded = this.value(value);
+    this.seen = seen;
+    return encoded;
+  }
+
   /** The fields of an object, by name. */
   fields(object: object): { [key: string]: Encoded } {
     const fields: { [key: string]: Encoded } = {};

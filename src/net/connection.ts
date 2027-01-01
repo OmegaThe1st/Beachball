@@ -8,11 +8,11 @@ import { relayServers } from './relay';
  */
 
 /** Keeps our codes apart from other apps on the same public server, and old versions of the game from new ones. */
-const PREFIX = 'beachball-v4-';
+const PREFIX = 'beachball-v5-';
 // No 0/O or 1/I, which are easy to mix up when a code is read out.
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_LENGTH = 5;
-const PING_MS = 1000;
+const PING_MS = 500;
 /** Without any message for this long, the other side is gone. */
 const SILENT_MS = 8000;
 /** Getting a code or joining a party takes a few seconds at most, a bit more through the relay. Some networks never
@@ -21,6 +21,10 @@ export const CONNECT_TIMEOUT_MS = 20000;
 const RECONNECT_MS = 2000;
 /** With this many bytes still waiting to go out, sending more would only make the other side fall further behind. */
 const CONGESTED_BYTES = 16000;
+/** The same for the quick channel, which only carries news: anything still waiting there is already getting old. */
+const FAST_CONGESTED_BYTES = 2000;
+/** Both browsers open the quick channel themselves under this agreed number, far from the ones PeerJS uses. */
+const FAST_CHANNEL_ID = 100;
 
 export function makePartyCode(): string {
   let code = '';
@@ -53,8 +57,10 @@ function describe(error: unknown): string {
 }
 
 /**
- * One link to another browser. Messages are JSON and arrive in order. It measures the round trip with a ping
- * every second, and closes itself when the other side goes quiet.
+ * One link to another browser. Messages are JSON. `send` always arrives and in order, but one lost packet holds up
+ * everything behind it until it was sent again. `sendFast` never waits: a message may be lost or arrive out of order,
+ * so it is for what is soon replaced by something newer. The link measures the round trip with pings and closes
+ * itself when the other side goes quiet.
  */
 export class Link {
   /** Seconds for a message to go there and back, measured by the pings. */
@@ -64,32 +70,49 @@ export class Link {
   private lastHeard = performance.now();
   private readonly timer: number;
   private isClosed = false;
+  private readonly fast: RTCDataChannel | null;
 
   constructor(private readonly connection: DataConnection) {
-    connection.on('data', (data) => {
+    this.fast = this.openFast();
+    const receive = (data: unknown): void => {
+      if (this.isClosed) return;
       this.lastHeard = performance.now();
       const message = data as { t?: string; at?: number };
-      if (message.t === '_ping') this.sendRaw({ t: '_pong', at: message.at });
+      if (message.t === '_ping') this.sendFast({ t: '_pong', at: message.at });
       else if (message.t === '_pong' && message.at !== undefined) {
         const measured = (performance.now() - message.at) / 1000;
         this.roundTrip += (measured - this.roundTrip) * 0.3; // smoothed, so one slow ping does not jerk it
       } else this.onMessage(data);
-    });
+    };
+    connection.on('data', receive);
+    if (this.fast) this.fast.onmessage = ({ data }) => receive(JSON.parse(data as string));
     connection.on('close', () => this.close());
     connection.on('error', () => this.close());
     this.timer = window.setInterval(() => {
       if (performance.now() - this.lastHeard > SILENT_MS) this.close();
-      else this.sendRaw({ t: '_ping', at: performance.now() });
+      else this.sendFast({ t: '_ping', at: performance.now() });
     }, PING_MS);
   }
 
   /** The connection cannot keep up with what is being sent. */
   get isCongested(): boolean {
+    if (this.fast?.readyState === 'open') return this.fast.bufferedAmount > FAST_CONGESTED_BYTES;
     return (this.connection.dataChannel?.bufferedAmount ?? 0) > CONGESTED_BYTES;
   }
 
   send(message: object): void {
     this.sendRaw(message);
+  }
+
+  /** Without the quick channel it goes the normal way. */
+  sendFast(message: object): void {
+    if (this.isClosed) return;
+    if (this.fast?.readyState !== 'open') return this.sendRaw(message);
+    try {
+      this.fast.send(JSON.stringify(message));
+    } catch {
+      // It is closing or full. Something newer follows anyway.
+    }
   }
 
   close(): void {
@@ -98,6 +121,15 @@ export class Link {
     window.clearInterval(this.timer);
     this.connection.close();
     this.onClose();
+  }
+
+  private openFast(): RTCDataChannel | null {
+    try {
+      const options = { negotiated: true, id: FAST_CHANNEL_ID, ordered: false, maxRetransmits: 0 };
+      return this.connection.peerConnection.createDataChannel('fast', options);
+    } catch {
+      return null;
+    }
   }
 
   private sendRaw(message: object): void {
