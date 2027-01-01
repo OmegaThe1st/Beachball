@@ -434,7 +434,7 @@ export const CELEBRATION = {
   },
 } as const;
 
-export const DIFFICULTIES = ['easy', 'medium', 'hard'] as const;
+export const DIFFICULTIES = ['easy', 'medium', 'hard', 'expert'] as const;
 export type Difficulty = (typeof DIFFICULTIES)[number];
 
 /** How well a CPU player reads the game and how exact its presses are. It never changes speed, reach or physics. */
@@ -462,6 +462,14 @@ export interface CpuSkill {
   // 0..1: how much it trusts what it has learned about the human's attacks (HABITS): where the blocker and the
   // defenders expect the spike, and how quickly a tip is read once tips are common.
   adapt: number;
+  // 0..1: how often it looks at the block again just before it swings, and hits around it when its shot would go into
+  // the hands. The main dial against a good blocker.
+  blockRead: number;
+  // 0..1: how much it trusts what it has learned about the human's block: which shot they take away from where. It
+  // picks its set and its first idea of the shot with it.
+  blockAdapt: number;
+  serves: Record<ServeType, number>; // how often each serve, adding up to 1
+  serveAngle: number; // 0..1: how often a serve goes toward a sideline rather than straight ahead
 }
 
 /** The opponents play at the chosen difficulty. The human's teammate is always medium. */
@@ -479,6 +487,10 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
     shotSense: 0.2,
     serveError: 0.13,
     adapt: 0.25,
+    blockRead: 0,
+    blockAdapt: 0,
+    serves: { standing: 1, jumpFloat: 0, topspin: 0 },
+    serveAngle: 0,
   },
   medium: {
     reactionSeconds: { spike: 0.14, tip: 0.4, block: 0.18 },
@@ -493,6 +505,10 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
     shotSense: 0.5,
     serveError: 0.1, // about 1 in 12 goes into the net
     adapt: 0.5,
+    blockRead: 0.15,
+    blockAdapt: 0.2,
+    serves: { standing: 0.7, jumpFloat: 0.3, topspin: 0 },
+    serveAngle: 0.3,
   },
   hard: {
     reactionSeconds: { spike: 0.09, tip: 0.32, block: 0.12 },
@@ -504,9 +520,32 @@ export const CPU_SKILL: Record<Difficulty, CpuSkill> = {
     diveError: 0.05,
     diveReach: 0.75, // as far as medium: hard already reads the spike better, so it gets to more balls anyway
     swingError: 0.03,
-    shotSense: 0.8,
-    serveError: 0.07,
+    shotSense: 0.7,
+    serveError: 0.095,
     adapt: 0.8,
+    blockRead: 0.35,
+    blockAdapt: 0.5,
+    serves: { standing: 0.3, jumpFloat: 0.4, topspin: 0.3 },
+    serveAngle: 0.5,
+  },
+  // Reads the block as well as the ball. Its body is no better than anyone's.
+  expert: {
+    reactionSeconds: { spike: 0.07, tip: 0.26, block: 0.09 },
+    readError: 0.8,
+    floatError: 1,
+    dipError: 1.2,
+    block: { chance: 1, lineUpError: 0.18, jumpError: 0.11 },
+    receiveError: 0.04,
+    diveError: 0.04,
+    diveReach: 0.8,
+    swingError: 0.02,
+    shotSense: 0.9,
+    serveError: 0.085,
+    adapt: 0.95,
+    blockRead: 0.5,
+    blockAdapt: 0.9,
+    serves: { standing: 0.1, jumpFloat: 0.45, topspin: 0.45 },
+    serveAngle: 0.7,
   },
 };
 
@@ -549,6 +588,7 @@ export const CPU = {
 
   // Picking the shot, at the swing: the one that lands furthest from any opponent, and past the block.
   shot: {
+    lookAgainSeconds: 0.1, // before the press for the hit: the last look at the block. Its shoulders then show the change
     tipWeight: 0.35, // a tip is slow, so it needs more open sand than a spike to be worth it
   },
 
@@ -556,6 +596,7 @@ export const CPU = {
 
   // The serve: walk to a spot along the baseline, then toss and hit.
   serve: {
+    jumpError: 0.4,     // share of its serve error that its press for a topspin's jump is off by
     maxX: 2.8,          // a spot is picked up to this far from the middle
     holdSeconds: 1,     // at least this long with the ball in hand, so everyone can get ready
   },
@@ -657,6 +698,10 @@ export const TUTORIAL_CPU_SKILL: CpuSkill = {
   shotSense: 1,
   serveError: 0,
   adapt: 0,
+  blockRead: 0,
+  blockAdapt: 0,
+  serves: { standing: 1, jumpFloat: 0, topspin: 0 }, // the lessons are made for this one
+  serveAngle: 0,
 };
 
 /** The tip lesson's blocker: always there, in line and in time. */

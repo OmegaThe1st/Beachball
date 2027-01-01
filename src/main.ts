@@ -20,7 +20,7 @@ import { HumanController } from './input/humanController';
 import { CpuController } from './input/cpuController';
 import { CPU, CPU_SKILL, SERVE_TYPES, ServeType, TUTORIAL, TUTORIAL_BLOCKER_SKILL, TUTORIAL_CPU_SKILL } from './gameplay/actionConfig';
 import { isLandingDive } from './gameplay/dive';
-import { Habits } from './gameplay/habits';
+import { BlockHabits, Habits } from './gameplay/habits';
 import { Match } from './gameplay/match';
 import { Tutorial } from './gameplay/tutorial';
 import { updatePlayerActions } from './gameplay/playerActions';
@@ -150,6 +150,10 @@ const opponentSetterController = new CpuController(opponentSetter, ballState, [h
 const habits = new Habits(human);
 opponentController.habits = habits;
 opponentSetterController.habits = habits;
+// And how the human blocks, to hit around it.
+const blockHabits = new BlockHabits(human);
+opponentController.blockHabits = blockHabits;
+opponentSetterController.blockHabits = blockHabits;
 
 // The debug tools are only loaded on the dev server, so they are not in the public build.
 let debug: DebugTools | null = null;
@@ -162,7 +166,8 @@ if (import.meta.env.DEV) {
     debug.view.resize(container.clientWidth / container.clientHeight);
   });
 }
-const activeCamera = (): Camera => debug?.view.activeCamera() ?? (mode === null ? showcaseCamera.camera : gameCamera.camera);
+// The start screen always has its own camera; the debug tools may only swap the one of the game.
+const activeCamera = (): Camera => (mode === null ? showcaseCamera.camera : (debug?.view.activeCamera() ?? gameCamera.camera));
 
 // The start, pause and result screens. The mode is null on the start screen, where everyone just stands ready.
 let mode: GameMode | null = null;
@@ -380,6 +385,7 @@ function switchMode(newMode: GameMode | null): void {
   scoreboard.setVisible(mode === 'match' || mode === 'online');
   match.restart();
   habits.reset();
+  blockHabits.reset();
   if (mode === null) showcase.enter();
 }
 

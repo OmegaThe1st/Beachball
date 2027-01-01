@@ -41,7 +41,7 @@ interface MenuActions {
 const TUTORIAL_DONE_KEY = 'beachball.tutorialDone';
 
 /** How hard each difficulty is, out of five dots. */
-const DIFFICULTY_DOTS: Record<Difficulty, number> = { easy: 2, medium: 3, hard: 5 };
+const DIFFICULTY_DOTS: Record<Difficulty, number> = { easy: 1, medium: 2, hard: 4, expert: 5 };
 
 /* Dark charcoal panels, thin borders and one gold accent. The start screen is a panel on the left, so the beach
    still shows on the right. */

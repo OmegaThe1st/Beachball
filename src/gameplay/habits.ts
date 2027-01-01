@@ -73,6 +73,46 @@ export class Habits {
   }
 }
 
+/**
+ * What the other team has noticed about one person's block: from each side, which shot they take away, if they jump at
+ * all. Only remembered within a match.
+ */
+export class BlockHabits {
+  private bySide = noBlocks();
+
+  /** `of` is the person whose block is watched. */
+  constructor(public of: PlayerState) {}
+
+  reset(): void {
+    this.bySide = noBlocks();
+  }
+
+  /** At each attack from `x`: the shot that went toward their hands, or null when they did not jump. */
+  record(x: number, covered: Aim | null): void {
+    const habit = this.bySide[attackSideOf(x)];
+    for (const key of [-1, 0, 1] as const) habit.covered[key] *= HABITS.memory;
+    habit.attacks = habit.attacks * HABITS.memory + 1;
+    if (covered !== null) habit.covered[covered] += 1;
+  }
+
+  /** How likely it is that this shot is taken away, 0..1. Starts at 0, until some blocks are seen. */
+  chanceOf(x: number, aim: Aim): number {
+    const { covered, attacks } = this.bySide[attackSideOf(x)];
+    return covered[aim] / (attacks + HABITS.prior);
+  }
+
+  /** How likely it is that an attack from here is blocked at all, 0..1. */
+  chanceAt(x: number): number {
+    const { covered, attacks } = this.bySide[attackSideOf(x)];
+    return (covered[-1] + covered[0] + covered[1]) / (attacks + HABITS.prior);
+  }
+}
+
+function noBlocks(): Record<AttackSide, { covered: Record<Aim, number>; attacks: number }> {
+  const none = () => ({ covered: { [-1]: 0, 0: 0, 1: 0 }, attacks: 0 });
+  return { left: none(), middle: none(), right: none() };
+}
+
 /** Picks an index from `weights` (adding up to 1) with `random` in 0..1, so a remembered random number keeps its pick. */
 export function weightedIndex(weights: readonly number[], random: number): number {
   let sum = 0;

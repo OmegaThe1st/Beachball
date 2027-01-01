@@ -24,6 +24,8 @@ const USUAL_BALL_HEIGHT = 4.4; // balls up to this height over the human's half 
  * which keeps the court easy to read. It only slides and backs off, just far enough to keep the player,
  * the far baseline and the ball in view. For a rising ball it frames the top of the flight right
  * away, so one smooth move covers the whole arc instead of chasing the ball up.
+ * It backs off for height only, so the zoom does not depend on the window's shape: in a narrow window it
+ * slides sideways instead, and the player stays in view before anything else.
  */
 export class GameCamera {
   readonly camera: THREE.PerspectiveCamera;
@@ -36,6 +38,7 @@ export class GameCamera {
   private readonly offset = new THREE.Vector3();
   private readonly push = new THREE.Vector3();
   private readonly mustSee = [0, 1, 2, 3, 4, 5].map(() => new THREE.Vector3());
+  private readonly playerPoints = [this.mustSee[0], this.mustSee[3]]; // near and head in collectMustSee
   private isPlaced = false;
   private sinceFocus = Infinity;
 
@@ -56,6 +59,7 @@ export class GameCamera {
   }
 
   resize(aspect: number): void {
+    if (!(aspect > 0 && aspect < Infinity)) return; // a window folded away to nothing has no shape
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
   }
@@ -124,7 +128,7 @@ export class GameCamera {
   /**
    * Finds the closest camera position that shows every must-see point. A point is on screen when its
    * offset across the view is at most `slope` times its distance into the view. Each point therefore
-   * limits the position on both sides, and the camera goes forward until the two limits meet.
+   * limits the position on both sides, and the camera goes forward until the upper and lower limits meet.
    */
   private frame(preferredX: number): void {
     const slopeY = Math.tan(THREE.MathUtils.degToRad(FIELD_OF_VIEW_DEG / 2)) * SAFE_AREA.y;
@@ -132,20 +136,25 @@ export class GameCamera {
 
     const vertical = this.limitsAlong(this.up, slopeY);
     const sideways = this.limitsAlong(this.right, slopeX);
-    const depth = Math.min(
-      (vertical.high - vertical.low) / (2 * slopeY),
-      (sideways.high - sideways.low) / (2 * slopeX),
-    );
+    let depth = (vertical.high - vertical.low) / (2 * slopeY);
+    // The tutorial's zoom and its ring must fit whole, also in a narrow window.
+    if (this.focus || this.alsoShow) depth = Math.min(depth, (sideways.high - sideways.low) / (2 * slopeX));
     const height = (vertical.low + vertical.high) / 2;
-    const x = THREE.MathUtils.clamp(preferredX, sideways.low + slopeX * depth, sideways.high - slopeX * depth);
+    const low = sideways.low + slopeX * depth;
+    const high = sideways.high - slopeX * depth;
+    let x = low <= high ? THREE.MathUtils.clamp(preferredX, low, high) : (low + high) / 2;
+    if (low > high && !this.focus) {
+      const player = this.limitsAlong(this.right, slopeX, this.playerPoints);
+      x = THREE.MathUtils.clamp(x, player.low + slopeX * depth, player.high - slopeX * depth);
+    }
 
     this.wanted.set(x, 0, 0).addScaledVector(this.up, height).addScaledVector(this.forward, depth);
   }
 
-  private limitsAlong(axis: THREE.Vector3, slope: number): { low: number; high: number } {
+  private limitsAlong(axis: THREE.Vector3, slope: number, points = this.mustSee): { low: number; high: number } {
     let low = -Infinity;
     let high = Infinity;
-    for (const point of this.mustSee) {
+    for (const point of points) {
       const across = point.dot(axis);
       const into = point.dot(this.forward) * slope;
       low = Math.max(low, across - into);

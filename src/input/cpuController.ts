@@ -1,14 +1,14 @@
 import * as THREE from 'three';
-import { BLOCK, CPU, CPU_SKILL, CpuSkill, DIVE, RECEIVE, SERVE, SET, SET_POSITIONS, SET_TEMPOS, SPIKE, SetPosition, SetTempo } from '../gameplay/actionConfig';
+import { BLOCK, CPU, CPU_SKILL, CpuSkill, DIVE, RECEIVE, SERVE, SERVE_TYPES, SET, SET_POSITIONS, SET_TEMPOS, SPIKE, ServeType, SetPosition, SetTempo } from '../gameplay/actionConfig';
 import { predictLanding, secondsToFallTo } from '../gameplay/ballPrediction';
 import { isBlockTime } from '../gameplay/block';
 import { steerCelebration } from '../gameplay/celebration';
 import { steerWalkBack } from '../gameplay/walkBack';
 import { divePlatformAt } from '../gameplay/dive';
-import { Habits, weightedIndex } from '../gameplay/habits';
+import { BlockHabits, Habits, weightedIndex } from '../gameplay/habits';
 import { homeOf } from '../gameplay/match';
 import { PlayerState, ServeAction, SetChoice, SpikeAction, canTouch, isThirdTouchNext, sideSign } from '../gameplay/playerState';
-import { secondsUntilServeHit } from '../gameplay/serve';
+import { secondsUntilServeHit, secondsUntilServeJump } from '../gameplay/serve';
 import { perfectSetSpot } from '../gameplay/set';
 import {
   Aim,
@@ -51,10 +51,12 @@ export class CpuController {
   serveLead: number | null = null;
   /** What it has learned about one person's attacks, or null to read every attack fresh. */
   habits: Habits | null = null;
+  /** What it has learned about one person's block, or null to forget it at once. */
+  blockHabits: BlockHabits | null = null;
 
   private planned: { pass: BallTouch; position: SetPosition; tempo: SetTempo } | null = null;
-  private serving: { action: ServeAction; x: number; wait: number } | null = null;
-  private shot: { action: SpikeAction; isTip: boolean; aim: -1 | 0 | 1 } | null = null; // of the jump under way
+  private serving: { action: ServeAction; x: number; wait: number; type: ServeType; aim: Aim } | null = null;
+  private shot: { action: SpikeAction; isTip: boolean; aim: Aim; hasLookedAgain: boolean } | null = null; // of the jump under way
   private lastTouch: BallTouch | null = null; // the touch being reacted to...
   private sinceTouch = 0;                     // ...and for how long
   /** How it reads the set it defends against. `guess` goes from the leftmost shot (0) to the rightmost (1). */
@@ -113,7 +115,10 @@ export class CpuController {
   private serve(action: ServeAction, deltaSeconds: number): void {
     const { player, ball } = this;
     if (this.serving?.action !== action) {
-      this.serving = { action, x: this.serveX ?? CPU.serve.maxX * randomError(), wait: CPU.serve.holdSeconds };
+      const { serves, serveAngle } = this.skill;
+      const type = this.servesPerfectly ? 'standing' : SERVE_TYPES[weightedIndex(SERVE_TYPES.map((each) => serves[each]), Math.random())];
+      const aim = this.serveX === null && Math.random() < serveAngle ? pick([-1, 1] as const) : 0;
+      this.serving = { action, x: this.serveX ?? CPU.serve.maxX * randomError(), wait: CPU.serve.holdSeconds, type, aim };
     }
     const { serving } = this;
     const spot = player.position.clone().setX(serving.x);
@@ -121,12 +126,21 @@ export class CpuController {
 
     if (action.phase === 'hold') {
       serving.wait -= deltaSeconds;
+      if (player.serveType !== serving.type) {
+        player.commands.press('cycleServe'); // one press per frame, until it is the planned one
+        return;
+      }
       const isThere = player.position.distanceTo(spot) < CPU.closeEnough;
       if (isThere && serving.wait <= 0) player.commands.press('serve');
       return;
     }
-    player.commands.moveX = 0; // walking on would angle the serve
+    player.commands.moveX = serving.aim; // held until the hit, which it angles
     if (action.phase !== 'toss' || action.swing !== null) return;
+    const untilJump = secondsUntilServeJump(action);
+    if (untilJump !== null) {
+      if (untilJump <= CPU.serve.jumpError * this.skill.serveError * this.serveError) player.commands.press('serve');
+      return;
+    }
     const { perfectFrom, perfectTo } = SERVE.shots[action.type].timing;
     const error = this.servesPerfectly ? 0 : this.skill.serveError * this.serveError;
     const lead = this.serveLead ?? (perfectFrom + perfectTo) / 2 + error;
@@ -418,7 +432,14 @@ export class CpuController {
         untilHands + SET.contactSeconds + SET.flightSeconds[tempo] - SPIKE.groundSeconds[tempo] - SECONDS_TO_PEAK;
       return canArrive(distanceTo(option), untilApproach - CPU.setMargin);
     });
-    if (reachable.length > 0) return pick(reachable);
+    if (reachable.length > 0) {
+      // From where the other team's block has come least, if it has learned that.
+      const { blockHabits } = this;
+      if (blockHabits === null || Math.random() >= this.skill.blockAdapt) return pick(reachable);
+      const chances = reachable.map((option) => 1 - blockHabits.chanceAt(approachStart(spiker, option).x));
+      const total = chances.reduce((sum, chance) => sum + chance, 0);
+      return reachable[weightedIndex(chances.map((chance) => chance / total), Math.random())];
+    }
     const slow = options.filter(({ tempo }) => tempo === 'slow');
     const slowest = slow.length > 0 ? slow : options;
     return slowest.reduce((best, option) => (distanceTo(option) < distanceTo(best) ? option : best));
@@ -447,31 +468,68 @@ export class CpuController {
     if (this.shot?.action !== action) {
       const shot =
         this.fixedShot ??
-        (Math.random() < this.skill.shotSense ? this.openShot() : { isTip: false, aim: pick(usefulAims(ball.position.x)) });
-      this.shot = { action, ...shot };
+        (Math.random() < this.skill.shotSense ? this.openShot(false) : { isTip: false, aim: pick(usefulAims(this.hitX())) });
+      this.shot = { action, ...shot, hasLookedAgain: this.fixedShot !== null };
     }
     player.commands.moveX = this.shot.aim; // held until the hand meets the ball
     if (action.swing !== null) return;
     const { perfectFrom, perfectTo } = SPIKE.timing[action.tempo];
     const lead = (perfectFrom + perfectTo) / 2 + this.skill.swingError * this.swingError;
-    if (predictBallPassing(player, action, ball).arrival > lead) return;
+    const { arrival } = predictBallPassing(player, action, ball);
+    if (!this.shot.hasLookedAgain && arrival <= lead + CPU.shot.lookAgainSeconds) {
+      this.shot.hasLookedAgain = true;
+      const isIntoHands = !this.shot.isTip && this.blockersOf(this.shot.aim, true).length > 0;
+      if (isIntoHands && Math.random() < this.skill.blockRead) Object.assign(this.shot, this.openShot(true));
+    }
+    if (arrival > lead) return;
+    this.watchBlock();
     player.commands.press(this.shot.isTip ? 'tip' : 'spike');
     this.swingError = randomError();
   }
 
-  /** The spike or tip that lands furthest from the other team. A spike that crosses the net at a blocker is out. */
-  private openShot(): { isTip: boolean; aim: -1 | 0 | 1 } {
-    const { player, ball, opponents } = this;
-    const x = ball.position.x;
-    const blockers = opponents.filter((o) => o.action.kind === 'block' || o.position.z * sideSign(o.half) <= BLOCK.maxStartDistance);
+  /** Where along the net it will meet the set, which is still moving sideways while it jumps. */
+  private hitX(): number {
+    return setArrivalX(this.ball) ?? this.ball.position.x;
+  }
+
+  /** Who has their hands, or could soon have them, where a spike with this aim crosses the net. */
+  private blockersOf(aim: Aim, isLate: boolean): PlayerState[] {
+    const { player, opponents } = this;
+    const x = this.hitX();
+    const crossing = crossingX(x, shotTarget(player.half, x, aim));
+    return opponents.filter((o) => {
+      const isAtNet = o.action.kind === 'block' || (!isLate && o.position.z * sideSign(o.half) <= BLOCK.maxStartDistance);
+      return isAtNet && Math.abs(crossing - o.position.x) <= BLOCK.maxReach;
+    });
+  }
+
+  /** Remembers which shot the person at the net took away from this attack. */
+  private watchBlock(): void {
+    const { blockHabits, player } = this;
+    if (blockHabits === null) return;
+    const { of } = blockHabits;
+    const x = this.hitX();
+    const distanceTo = (aim: Aim): number => Math.abs(crossingX(x, shotTarget(player.half, x, aim)) - of.position.x);
+    const nearest = usefulAims(x).reduce((best, aim) => (distanceTo(aim) < distanceTo(best) ? aim : best));
+    blockHabits.record(x, of.action.kind === 'block' && distanceTo(nearest) <= BLOCK.maxReach ? nearest : null);
+  }
+
+  /**
+   * The spike or tip that lands furthest from the other team, and not in a blocker's hands. At takeoff the blocker can
+   * still move, so where they usually go counts too. The last look, with `isLate`, only sees who is really up.
+   */
+  private openShot(isLate: boolean): { isTip: boolean; aim: Aim } {
+    const { player, opponents } = this;
+    const x = this.hitX();
     let best = { isTip: false, aim: pick(usefulAims(x)) };
     let bestScore = -Infinity;
     for (const isTip of [false, true]) {
       for (const aim of usefulAims(x)) {
         const target = isTip ? tipTarget(player.half, x, aim) : shotTarget(player.half, x, aim);
-        if (!isTip && blockers.some((b) => Math.abs(crossingX(x, target) - b.position.x) <= BLOCK.maxReach)) continue;
+        if (!isTip && this.blockersOf(aim, isLate).length > 0) continue;
         const open = Math.min(...opponents.map((o) => Math.hypot(o.position.x - target.x, o.position.z - target.z)));
-        const score = isTip ? open * CPU.shot.tipWeight : open;
+        const expected = isTip || isLate ? 0 : this.skill.blockAdapt * (this.blockHabits?.chanceOf(x, aim) ?? 0);
+        const score = (isTip ? open * CPU.shot.tipWeight : open) * (1 - expected);
         if (score > bestScore) [best, bestScore] = [{ isTip, aim }, score];
       }
     }
